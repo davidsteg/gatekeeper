@@ -357,6 +357,10 @@ pub struct ToolDef {
     /// (1.23.0); a leaf that is exactly `{param}` of an integer or boolean
     /// parameter is sent as a JSON number or boolean.
     pub params_template: Option<IndexMap<String, Value>>,
+    /// `mcp` executor (1.34.0): the upstream MCP server's tool this tool
+    /// calls with `tools/call`. Fixed per tool, never agent-suppliable; its
+    /// `arguments` templates are kept in [`ToolDef::params_template`].
+    pub mcp_tool: Option<String>,
 
     // -- `file` --
     pub file_operation: Option<String>,
@@ -1026,6 +1030,15 @@ pub fn validate_against_tier1(tool: &ToolDef, toolkit: &Toolkit) -> ConfigResult
                         repr_list(&toolkit.allowed_hosts)
                     )));
                 }
+            }
+        }
+        "mcp" => {
+            if !toolkit.allows_mcp_tool(tool.mcp_tool.as_deref().unwrap_or("")) {
+                return Err(ConfigError::tier1(format!(
+                    "{where_}: MCP tool {} is not in the allowlist {} of toolkit {tk_name}",
+                    repr_opt(&tool.mcp_tool),
+                    repr_list(&toolkit.allowed_mcp_tools)
+                )));
             }
         }
         "truenas" => {
@@ -1726,6 +1739,7 @@ fn executor_tool_fields(executor: &str) -> &'static [&'static str] {
             "verify",
         ],
         "truenas" => &["job", "method", "params"],
+        "mcp" => &["arguments", "mcp_tool"],
         "file" => &["delete", "file_operation", "mode", "operation", "run_as"],
         "google" => &["google_action", "google_args"],
         "microsoft" => &["microsoft_action", "microsoft_args"],
@@ -1921,6 +1935,7 @@ fn parse_tool(spec: &Value, tier1: &Tier1) -> ConfigResult<ToolDef> {
         rpc_method: None,
         rpc_job: false,
         params_template: None,
+        mcp_tool: None,
         file_operation: None,
         file_mode: None,
         delete_max_entries: None,
@@ -2164,6 +2179,27 @@ fn parse_tool(spec: &Value, tier1: &Tier1) -> ConfigResult<ToolDef> {
                 all_templates.extend(collect_template_strings(Some(value)));
             }
             tool.params_template = Some(params);
+        }
+        "mcp" => {
+            let Some(Value::String(name)) = spec.get("mcp_tool") else {
+                return Err(ConfigError::new(format!(
+                    "{where_}: field 'mcp_tool' is missing -- the name of the upstream MCP tool to call"
+                )));
+            };
+            tool.mcp_tool = Some(name.clone());
+            let arguments = match spec.get("arguments") {
+                None | Some(Value::Null) => IndexMap::new(),
+                Some(Value::Object(m)) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                Some(_) => {
+                    return Err(ConfigError::new(format!(
+                        "{where_}: 'arguments' must be a mapping of argument name to template"
+                    )))
+                }
+            };
+            for value in arguments.values() {
+                all_templates.extend(collect_template_strings(Some(value)));
+            }
+            tool.params_template = Some(arguments);
         }
         "file" => {
             let op = either("file_operation", "operation");

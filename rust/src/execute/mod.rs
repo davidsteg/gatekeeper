@@ -21,6 +21,7 @@ pub mod google;
 pub mod http;
 pub mod kuma;
 pub mod local;
+pub mod mcp;
 pub mod microsoft;
 pub mod opencode;
 pub mod ssh;

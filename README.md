@@ -66,6 +66,7 @@ flowchart LR
 | `ssh` | a Linux host, with mandatory host-key pinning | `kuma` | Uptime Kuma monitors |
 | `truenas` | the TrueNAS JSON-RPC API | `git` | a `feat/*` push to GitHub |
 | `file` | read, write, patch, list and delete files under fixed roots | `agent` | a mailbox between identities |
+| `mcp` | tools on another MCP server (streamable HTTP) | | |
 
 Outbound targets are checked against SSRF rules, host and CIDR allowlists, and
 method and path-prefix allowlists. **Toolkits → Reference YAML** in the console

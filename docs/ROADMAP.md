@@ -65,6 +65,14 @@ item.
   throwaway bare repo), so its hooks and config never run; the token comes
   from the credential store as an env-config header. Output: old/new SHA
   and up to 20 pushed commits.
+- `mcp` executor (1.34.0) — `tools/call` on one upstream MCP server over
+  streamable HTTP (`execute/mcp.rs`), e.g. the FreeCAD/KiCad wrappers.
+  Fixed endpoint (`base_url`) behind `allowed_cidrs`/`allowed_hosts`,
+  tool-name allowlist `allowed_mcp_tools`, credential from the store as a
+  header, one deadline, capped bodies, no redirects, output marked
+  untrusted. Not yet: the legacy HTTP+SSE transport (a server that only
+  offers `/sse` needs a streamable-HTTP front), server-initiated requests
+  (sampling, elicitation) and `tools/list` passthrough.
 - `kuma` executor (1.12.0) — Uptime Kuma monitors over Socket.IO
   (`execute/kuma.rs`), the only interface Kuma offers for them. Four
   operations, whitelisted by name per toolkit: `monitor_list` (projected

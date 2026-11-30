@@ -493,7 +493,7 @@
      "dir": "/tmp/x"
     }
    },
-   "error": "toolkit 'local': executor 'podman' is not enabled at this stage (available: ['agent', 'artifact', 'docker', 'file', 'git', 'google', 'http', 'kuma', 'local', 'microsoft', 'opencode', 'ssh', 'truenas'])"
+   "error": "toolkit 'local': executor 'podman' is not enabled at this stage (available: ['agent', 'artifact', 'docker', 'file', 'git', 'google', 'http', 'kuma', 'local', 'mcp', 'microsoft', 'opencode', 'ssh', 'truenas'])"
   },
   {
    "name": "bad_executor_int",
@@ -662,7 +662,7 @@
      "dir": "/tmp/x"
     }
    },
-   "error": "toolkit 'local': executor 5 is not enabled at this stage (available: ['agent', 'artifact', 'docker', 'file', 'git', 'google', 'http', 'kuma', 'local', 'microsoft', 'opencode', 'ssh', 'truenas'])"
+   "error": "toolkit 'local': executor 5 is not enabled at this stage (available: ['agent', 'artifact', 'docker', 'file', 'git', 'google', 'http', 'kuma', 'local', 'mcp', 'microsoft', 'opencode', 'ssh', 'truenas'])"
   },
   {
    "name": "zero_timeout",
@@ -21115,7 +21115,7 @@
      "dir": "/tmp/x"
     }
    },
-   "error": "toolkit 'local': 'allowed_hosts' is only supported on an 'http', 'opencode' or 'kuma' toolkit, not on 'local'"
+   "error": "toolkit 'local': 'allowed_hosts' is only supported on an 'http', 'opencode', 'kuma' or 'mcp' toolkit, not on 'local'"
   },
   {
    "name": "hosts_on_nas_empty",
@@ -21285,7 +21285,7 @@
      "dir": "/tmp/x"
     }
    },
-   "error": "toolkit 'nas': 'allowed_hosts' is only supported on an 'http', 'opencode' or 'kuma' toolkit, not on 'truenas'"
+   "error": "toolkit 'nas': 'allowed_hosts' is only supported on an 'http', 'opencode', 'kuma' or 'mcp' toolkit, not on 'truenas'"
   },
   {
    "name": "hosts_on_file",
@@ -21457,7 +21457,7 @@
      "dir": "/tmp/x"
     }
    },
-   "error": "toolkit 'files': 'allowed_hosts' is only supported on an 'http', 'opencode' or 'kuma' toolkit, not on 'file'"
+   "error": "toolkit 'files': 'allowed_hosts' is only supported on an 'http', 'opencode', 'kuma' or 'mcp' toolkit, not on 'file'"
   },
   {
    "name": "oc_hosts_ok",
@@ -36287,7 +36287,7 @@
      "dir": "/tmp/x"
     }
    },
-   "error": "toolkit 'gkrepo': 'allowed_hosts' is only supported on an 'http', 'opencode' or 'kuma' toolkit, not on 'git'"
+   "error": "toolkit 'gkrepo': 'allowed_hosts' is only supported on an 'http', 'opencode', 'kuma' or 'mcp' toolkit, not on 'git'"
   },
   {
    "name": "git_runas",

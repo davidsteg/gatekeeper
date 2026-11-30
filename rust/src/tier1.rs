@@ -40,8 +40,8 @@ use crate::runas::parse_run_as;
 
 /// Executor types implemented (sorted, as `sorted(KNOWN_EXECUTORS)` prints).
 pub const KNOWN_EXECUTORS: &[&str] = &[
-    "agent", "artifact", "docker", "file", "git", "google", "http", "kuma", "local", "microsoft",
-    "opencode", "ssh", "truenas",
+    "agent", "artifact", "docker", "file", "git", "google", "http", "kuma", "local", "mcp",
+    "microsoft", "opencode", "ssh", "truenas",
 ];
 
 /// FR-8.6: methods an `http` toolkit may allow at all. A toolkit may
@@ -354,6 +354,13 @@ pub struct Toolkit {
     /// Subset of [`OPENCODE_OPERATIONS`].
     pub allowed_opencode_operations: Vec<String>,
 
+    // -- `mcp` executor only (1.34.0) --
+    /// The upstream MCP server's tool names this toolkit may `tools/call`
+    /// -- exact names from the server's `tools/list`. A tool whose
+    /// `mcp_tool` is not listed is refused at load time and again before
+    /// anything is sent.
+    pub allowed_mcp_tools: Vec<String>,
+
     // -- `agent` executor only --
     /// Absolute path of the mailbox file. Deploy-time only.
     pub mailbox_path: Option<String>,
@@ -431,6 +438,7 @@ impl Default for Toolkit {
             microsoft_container: None,
             allowed_microsoft_actions: Vec::new(),
             allowed_opencode_operations: Vec::new(),
+            allowed_mcp_tools: Vec::new(),
             mailbox_path: None,
             allowed_agent_operations: Vec::new(),
             allowed_artifact_operations: Vec::new(),
@@ -555,6 +563,11 @@ impl Toolkit {
     /// The whitelist acts on opencode operation names.
     pub fn allows_opencode_operation(&self, operation: &str) -> bool {
         self.allowed_opencode_operations.iter().any(|o| o == operation)
+    }
+
+    /// The whitelist acts on the upstream MCP server's tool names.
+    pub fn allows_mcp_tool(&self, tool: &str) -> bool {
+        self.allowed_mcp_tools.iter().any(|t| t == tool)
     }
 
     /// The whitelist acts on agent (mailbox) operation names.
@@ -1047,6 +1060,9 @@ fn toolkit_destinations(
             "artifact" => Some(
                 "'artifact' toolkits cannot declare destinations -- artifacts come from this image, not from a target to connect to",
             ),
+            "mcp" => Some(
+                "'mcp' toolkits cannot declare destinations -- one toolkit, one MCP server (use a separate toolkit per server)",
+            ),
             "agent" => Some(
                 "'agent' toolkits cannot declare destinations -- the mailbox is a local file (mailbox_path), not a target to connect to",
             ),
@@ -1083,7 +1099,7 @@ fn check_cidrs(cidrs: &[String], where_: &str) -> ConfigResult<()> {
 // -- Network targets by hostname (1.10.0) ---------------------------------------
 
 /// The executors that connect to a URL and so know what a host is.
-pub const NETWORK_EXECUTORS: &[&str] = &["http", "kuma", "opencode"];
+pub const NETWORK_EXECUTORS: &[&str] = &["http", "kuma", "mcp", "opencode"];
 
 /// Lower-case, without a trailing root dot -- the one spelling both the
 /// allowlist and the URL's hostname are compared in.
@@ -1459,6 +1475,14 @@ fn parse_network_targets(
     Ok(())
 }
 
+/// An MCP tool name as the 2025-06-18 spec recommends it: 1 to 128
+/// characters of `A-Za-z0-9_-./`. No spaces or control characters, so a
+/// name is always shown and audited verbatim.
+pub fn is_mcp_tool_name(name: &str) -> bool {
+    (1..=128).contains(&name.len())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
+}
+
 fn has_dotdot(path: &str) -> bool {
     pure_posix_parts(path).iter().any(|p| p == "..")
 }
@@ -1755,7 +1779,7 @@ fn parse_toolkit(
     // above rather than silently ignored.
     if spec.get("allowed_hosts").is_some_and(|v| !v.is_null()) && !contains(NETWORK_EXECUTORS, executor) {
         return Err(ConfigError::new(format!(
-            "{where_}: 'allowed_hosts' is only supported on an 'http', 'opencode' or 'kuma' toolkit, not on {}",
+            "{where_}: 'allowed_hosts' is only supported on an 'http', 'opencode', 'kuma' or 'mcp' toolkit, not on {}",
             repr_str(executor)
         )));
     }
@@ -1944,6 +1968,38 @@ fn parse_toolkit(
                     "{where_}: allowed_opencode_operations {} are not opencode operations (known: {})",
                     repr_list(&unknown),
                     repr_list(OPENCODE_OPERATIONS)
+                )));
+            }
+        }
+        "mcp" => {
+            // One fixed MCP endpoint (streamable HTTP): `base_url` is the
+            // whole URL, path included, and the only place the server is
+            // named (FR-8.5); its resolved address is re-checked against
+            // `allowed_cidrs`/`allowed_hosts` before every request (FR-8.9).
+            let base_url = validate_http_base_url(&req_str("base_url")?, where_, "base_url")?;
+            if base_url.contains("{credential}") {
+                return Err(ConfigError::new(format!(
+                    "{where_}: base_url must not contain a '{{credential}}' \
+                     placeholder -- the mcp executor sends its credential \
+                     as a header, and would send this literally."
+                )));
+            }
+            let parsed = urlsplit(&base_url);
+            if parsed.netloc.contains('@') || !parsed.query.is_empty() || !parsed.fragment.is_empty() {
+                return Err(ConfigError::new(format!(
+                    "{where_}: base_url must not carry a user, a password, a query or a fragment -- \
+                     it is the MCP endpoint itself, e.g. 'http://freecad-mcp-wrapper:8000/mcp'"
+                )));
+            }
+            parse_network_targets(&mut tk, spec, where_, &base_url, destinations)?;
+            tk.base_url = Some(base_url);
+            tk.allowed_mcp_tools = req_list("allowed_mcp_tools")?;
+            nonempty(&tk.allowed_mcp_tools, "allowed_mcp_tools")?;
+            if let Some(bad) = tk.allowed_mcp_tools.iter().find(|t| !is_mcp_tool_name(t)) {
+                return Err(ConfigError::new(format!(
+                    "{where_}: allowed_mcp_tools entry {} is not an MCP tool name \
+                     (letters, digits, '_', '-', '.', '/', 1 to 128 characters)",
+                    repr_str(bad)
                 )));
             }
         }

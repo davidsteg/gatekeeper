@@ -1,3 +1,11 @@
+## 1.34.0
+
+New `mcp` executor: a toolkit can call tools on another MCP server over streamable HTTP, limited to a fixed endpoint and a fixed list of tool names.
+
+### Added
+
+- **`mcp` executor.** A toolkit names one MCP endpoint (`base_url`, e.g. `http://freecad-mcp-wrapper:8000/mcp`), the network allowlist `allowed_cidrs`/`allowed_hosts` (required, checked like `http`: at load time and again before every request, connection pinned to the checked address, no proxy) and `allowed_mcp_tools`, the exact upstream tool names a tool may call. A tool sets `mcp_tool` (fixed, never a parameter) and an `arguments` template map (same templating as `truenas` `params`; an optional parameter the agent left out is omitted). A tool whose `mcp_tool` is not in the allowlist is refused at load time (`tier1`), and the name is checked again before anything is sent (`rpc_method_denied`). Per call the executor sends `initialize`, `notifications/initialized`, one `tools/call` and a best-effort session `DELETE`, all within the tool's timeout. JSON and `text/event-stream` answers are both read; every body is capped at `max_output_bytes`; redirects are not followed; a 401/403 is reported without the credential. The toolkit's `credential` (`bearer`, `api_key_header` or `basic`) is sent as a header only and masked from output. Text content is returned as stdout, `isError: true` as a failed outcome; the result is marked external/untrusted, and a timeout after `tools/call` was sent is `unknown` unless the tool is idempotent. The audit command is `tools/call <name> <arguments>`. Readiness is a TCP connect to the checked endpoint. No destinations. New reference block `mcp` under Toolkits → Reference YAML.
+
 ## 1.33.0
 
 New bounded `kuma` operation `monitor_delete`; `monitor_pause`/`monitor_resume` now work on any existing monitor, hand-made ones included.
