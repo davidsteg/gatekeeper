@@ -131,6 +131,7 @@ Every toolkit picks exactly one executor; a tool never chooses its own
 | `microsoft` | Outlook mail via Microsoft Graph | local subprocess (`microsoft_api.py`), OAuth2 refresh token materialized to a per-call tempfile; whitelisted by action string |
 | `opencode` | A headless opencode coding-agent server | HTTP; one operation = one fixed multi-request workflow, whitelisted by operation name |
 | `kuma` | Uptime Kuma monitors | Socket.IO over WebSocket (Kuma has no REST API for monitors); four fixed operations, whitelisted by operation name |
+| `mcp` | Tools on another MCP server (e.g. the FreeCAD/KiCad wrappers) | MCP streamable HTTP; `initialize`, then one `tools/call` per call, whitelisted by tool name |
 | `git` | Pushing a `feat/*` branch of a listed repository to its remote | local `git` subprocess in a throwaway bare repository; token as an env-config header; one operation, `push` |
 | `agent` | Other gatekeeper identities | in-process mailbox (`messages.yaml`); no shell, no credential. Network only if the operator sets `GATEKEEPER_NOTIFY_URL` (best-effort delivery webhook, never agent-controllable) |
 
@@ -237,6 +238,28 @@ That check is lexical, not `realpath`-based, and its existence half runs
 only where the matching root is visible in gatekeeper's own filesystem:
 the path names a directory in the *opencode container's* namespace, so
 resolving symlinks would resolve them in the wrong one.
+
+`mcp` toolkit boundaries (1.34.0): `base_url` (the MCP endpoint itself,
+e.g. `http://freecad-mcp-wrapper:8000/mcp`; no query, userinfo or
+`{credential}`), `allowed_cidrs`/`allowed_hosts` (exactly as for `http`:
+checked at load time, re-resolved and re-checked before every request, the
+connection pinned to the checked address, no proxy), `allowed_mcp_tools`
+(the exact tool names from the server's `tools/list`) and an optional
+`credential` (`bearer`, `api_key_header` or `basic`, sent as a header by
+`http::credential_headers`). A tool names one `mcp_tool` and an `arguments`
+template map (the `truenas` `params` templating; an optional parameter the
+agent left out is omitted). `catalog.rs` refuses a tool whose `mcp_tool` is
+not in the allowlist, and `validate.build_mcp_call` and the executor check it
+again, so nothing outside the list is ever sent; `tools/list`, resources,
+prompts and sampling are unreachable. Per call `execute/mcp.rs` sends
+`initialize`, `notifications/initialized`, one `tools/call` and a
+best-effort session `DELETE`, all within the tool's timeout. JSON and
+`text/event-stream` answers are both read, every body is capped at
+`max_output_bytes`, a redirect is never followed, and a 401/403 is reported
+without the credential. The reply is `external_untrusted`; a timeout after
+`tools/call` was sent is `unknown` unless the tool is idempotent. The audit
+command is `tools/call <name> <arguments>` with secret-shaped values
+scrubbed. No destinations: one toolkit, one server.
 
 `kuma` toolkit boundaries: `base_url`, `allowed_cidrs`/`allowed_hosts` (exactly
 as for `http`: resolved once, checked, and the WebSocket opened to the checked
@@ -524,7 +547,7 @@ read back would replace the real secret with the mask.
 A toolkit for an outside service is pasted into `toolkits.yaml` by a human
 (FR-4.11). `toolkit_reference.rs` holds one copy-pasteable starting block
 per executor (`local`, `docker`, `http`, `ssh`, `truenas`, `file`,
-`google`, `microsoft`, `opencode`, `kuma`, `git`, `agent`) with the safe defaults in
+`google`, `microsoft`, `opencode`, `kuma`, `git`, `agent`, `mcp`) with the safe defaults in
 place: a header credential, a `CHANGEME` host and an `allowed_cidrs` of
 203.0.113.1/32 (RFC 5737 TEST-NET-3), so an unedited block parses and
 fails closed. `/app/toolkits/reference` shows them; tools are then
@@ -862,6 +885,8 @@ rust/
                        the authenticated identity, never a parameter;
                        optional GATEKEEPER_NOTIFY_URL delivery webhook
       truenas.rs       JSON-RPC 2.0 over WebSocket
+      mcp.rs           tools/call on an upstream MCP server (streamable
+                       HTTP), tool-name allowlist
       ssh.rs           binary+argv over an SSH exec channel, mandatory
                        host-key pinning
       file.rs, artifact.rs, kuma.rs, git.rs

@@ -243,6 +243,22 @@ pub const REFERENCES: &[ToolkitReference] = &[
     max_output_bytes: 65536
 "#,
     },
+    ToolkitReference {
+        key: "mcp",
+        display_name: "MCP server (mcp)",
+        notes: "Calls tools on a Model Context Protocol server over streamable HTTP. base_url is the MCP endpoint itself; allowed_mcp_tools lists the exact tool names (from the server's tools/list) a tool may call. Create a credential named mcp (kind bearer) if the server needs a token.",
+        toolkit_yaml: r#"  cad:
+    executor: mcp
+    base_url: "http://CHANGEME:8000/mcp"
+    allowed_cidrs:
+      - "203.0.113.1/32"  # CHANGEME -- e.g. 172.20.0.0/16, the MCP server's network
+    allowed_mcp_tools:
+      - CHANGEME          # exact names from the server's tools/list
+    credential: mcp
+    max_timeout_seconds: 60
+    max_output_bytes: 131072
+"#,
+    },
 ];
 
 /// `REFERENCES[key]`.
@@ -294,7 +310,7 @@ mod tests {
         keys.sort();
         let mut want = vec![
             "local", "docker", "http", "ssh", "truenas", "file", "google", "microsoft", "opencode", "kuma", "git",
-            "agent",
+            "agent", "mcp",
         ];
         want.sort();
         assert_eq!(keys, want);
@@ -304,7 +320,7 @@ mod tests {
 
     #[test]
     fn unedited_cidr_is_the_documentation_range() {
-        for key in ["http", "opencode", "kuma"] {
+        for key in ["http", "opencode", "kuma", "mcp"] {
             let parsed = crate::yaml::load(get(key).unwrap().toolkit_yaml).unwrap();
             let body = parsed.as_object().unwrap().values().next().unwrap().clone();
             assert_eq!(body["allowed_cidrs"], serde_json::json!(["203.0.113.1/32"]));

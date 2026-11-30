@@ -697,6 +697,38 @@ pub fn build_rpc_call(
     Ok((method, params))
 }
 
+/// Builds `(tool name, arguments)` for the mcp executor (1.34.0) and
+/// re-checks the tool name against Tier 1. An argument whose template is
+/// exactly one optional parameter the agent did not supply is left out,
+/// so the upstream server applies its own default.
+pub fn build_mcp_call(
+    tool: &ToolDef,
+    values: &Values,
+    toolkit: &Toolkit,
+) -> Result<(String, IndexMap<String, Value>), Denied> {
+    let name = tool.mcp_tool.clone().unwrap_or_default();
+    if !toolkit.allows_mcp_tool(&name) {
+        return Err(denied(
+            DenialReason::RpcMethodDenied,
+            format!("MCP tool {} is not allowed for this toolkit.", repr_str(&name)),
+        ));
+    }
+    let mut arguments = IndexMap::new();
+    if let Some(templates) = &tool.params_template {
+        for (key, template) in templates {
+            if let Value::String(s) = template {
+                if let Some(param) = whole_placeholder(s).and_then(|p| tool.parameters.get(p)) {
+                    if !param.required && !values.contains_key(&param.name) {
+                        continue;
+                    }
+                }
+            }
+            arguments.insert(key.clone(), resolve_rpc_template(template, key, tool, values)?);
+        }
+    }
+    Ok((name, arguments))
+}
+
 /// TrueNAS alert levels `alertservice.update` may set.
 pub const ALERTSERVICE_LEVELS: &[&str] = &["INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY"];
 

@@ -70,5 +70,11 @@
   "Agent mailbox (agent)",
   "Messages between gatekeeper identities, delivered on the recipient's next read. mailbox_path must be on a writable, persistent volume. Stored in plaintext: coordination only, never secrets.",
   "  agent:\n    executor: agent\n    mailbox_path: \"/etc/gatekeeper/messages.yaml\"\n    allowed_agent_operations:\n      - send_message\n      - read_messages\n    max_message_bytes: 4096\n    max_mailbox_messages: 200\n    max_timeout_seconds: 10\n    max_output_bytes: 65536\n"
+ ],
+ [
+  "mcp",
+  "MCP server (mcp)",
+  "Calls tools on a Model Context Protocol server over streamable HTTP. base_url is the MCP endpoint itself; allowed_mcp_tools lists the exact tool names (from the server's tools/list) a tool may call. Create a credential named mcp (kind bearer) if the server needs a token.",
+  "  cad:\n    executor: mcp\n    base_url: \"http://CHANGEME:8000/mcp\"\n    allowed_cidrs:\n      - \"203.0.113.1/32\"  # CHANGEME -- e.g. 172.20.0.0/16, the MCP server's network\n    allowed_mcp_tools:\n      - CHANGEME          # exact names from the server's tools/list\n    credential: mcp\n    max_timeout_seconds: 60\n    max_output_bytes: 131072\n"
  ]
 ]

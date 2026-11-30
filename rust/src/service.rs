@@ -558,6 +558,10 @@ impl Service {
                     let (method, params) = validate::build_rpc_call(&t, &values, &toolkit)?;
                     Request::Rpc { method, params }
                 }
+                "mcp" => {
+                    let (name, arguments) = validate::build_mcp_call(&t, &values, &toolkit)?;
+                    Request::Mcp { name, arguments }
+                }
                 "google" => {
                     let args = validate::build_google_call(&t, &values, &toolkit)?;
                     let env = self.google_token_env(toolkit.credential.as_deref())?;
@@ -886,6 +890,19 @@ impl Service {
                     )
                     .await?
                 }
+                Request::Mcp { name, arguments } => {
+                    execute::mcp::run_call(
+                        &name,
+                        &arguments,
+                        &toolkit,
+                        credentials,
+                        timeout_seconds as f64,
+                        max_output_bytes,
+                        tool.idempotent,
+                        Some(&redact),
+                    )
+                    .await?
+                }
                 Request::Unknown => {
                     // Python: an AssertionError in the dispatch.
                     return Err(CallError::Internal(format!(
@@ -1017,6 +1034,7 @@ impl Service {
             "google" => execute::google::probe(toolkit).await,
             "microsoft" => execute::microsoft::probe(toolkit).await,
             "opencode" => execute::opencode::probe(toolkit).await,
+            "mcp" => execute::mcp::probe(toolkit).await,
             "kuma" => execute::kuma::probe(toolkit).await,
             "git" => execute::git::probe(toolkit).await,
             "agent" => execute::agent::probe(toolkit).await,
@@ -1174,6 +1192,10 @@ fn describe_request(request: &Request, values: &validate::Values, secret_names: 
             let params: Map<String, Value> = params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
             format!("{method} {}", scrub(Value::Object(params), &Redactor::new()))
         }
+        Request::Mcp { name, arguments } => {
+            let arguments: Map<String, Value> = arguments.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            format!("tools/call {name} {}", scrub(Value::Object(arguments), &Redactor::new()))
+        }
         Request::Google { action, args, .. } | Request::Microsoft { action, args, .. } => {
             [action.clone(), quoted(args)].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
         }
@@ -1200,6 +1222,8 @@ enum Request {
     /// read-back (1.27.0).
     Http(validate::HttpRequest, Option<validate::HttpRequest>),
     Rpc { method: String, params: indexmap::IndexMap<String, Value> },
+    /// One `tools/call` on the toolkit's MCP server (1.34.0).
+    Mcp { name: String, arguments: indexmap::IndexMap<String, Value> },
     Google { action: String, args: Vec<String>, env: HashMap<String, String> },
     Microsoft { action: String, args: Vec<String>, env: HashMap<String, String> },
     Opencode(String),
