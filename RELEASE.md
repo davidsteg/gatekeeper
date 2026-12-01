@@ -1,3 +1,13 @@
+## 1.38.0
+
+Frontend dependency bump that clears the CI `npm audit` gate. No behavior change.
+
+### Security
+
+- **`react-router` 7.18.4 -> 7.18.7** (runtime dependency of the console), fixing GHSA-2rq8-3rm6-2w8f and GHSA-qhgm-jj2j-75wj (both high, `>=7.0.0 <7.18.5`). `package.json` now requires `^7.18.7`.
+- **`cross-spawn` 7.0.6 -> 7.1.2** (dev-only, through `eslint`), fixing GHSA-ghv9-86vm-4v8m (critical, `>=7.0.0 <7.1.0`) and its follow-up bypass GHSA-w3gc-668g-rf8f (fixed in 7.1.1). New `overrides` entry `"cross-spawn": "^7.1.1"` keeps every transitive copy on a fixed release.
+- The audit allowlist is unchanged: these are fixed by upgrading, not exempted. `npm audit` still lists the moderate minimatch advisory GHSA-g3hv-75wg-m249 (below the `high` gate, no in-range fix for `@eslint/config-array`/`typescript-eslint` yet).
+
 ## 1.33.0
 
 New bounded `kuma` operation `monitor_delete`; `monitor_pause`/`monitor_resume` now work on any existing monitor, hand-made ones included.
