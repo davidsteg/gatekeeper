@@ -1397,3 +1397,39 @@ fn walkdir_simple(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+/// 1.39.0: a toolkit `accept` replaces the default `Accept: */*`
+/// (an MCP streamable-http wrapper answers 406 otherwise).
+#[tokio::test]
+async fn toolkit_accept_overrides_default_accept_header() {
+    let e = env();
+    let (port, seen) = http_server().await;
+    let tier1 = write_tier1(
+        e.dir.path(),
+        "toolkits.yaml",
+        &format!(
+            "toolkits:\n  demo_http:\n    executor: http\n    base_url: \"http://127.0.0.1:{port}\"\n    allowed_methods: [\"GET\"]\n    allowed_path_prefixes: [\"/api/\"]\n    allowed_cidrs: [\"127.0.0.1/32\"]\n    accept: \"application/json, text/event-stream\"\n"
+        ),
+    );
+    let tk = tier1.toolkit("demo_http").unwrap();
+    assert_eq!(tk.accept.as_deref(), Some("application/json, text/event-stream"));
+    let r = call(&get_thing(&tier1, tk), tk, None, 5.0, 65536, true).await;
+    assert_eq!(r.outcome, OUTCOME_OK, "{}", r.stderr);
+    let accepts: Vec<String> =
+        seen.lock().iter().flat_map(|(_, h, _)| h.iter().filter(|(k, _)| k == "accept").map(|(_, v)| v.clone())).collect();
+    assert_eq!(accepts, vec!["application/json, text/event-stream".to_string()]);
+}
+
+#[tokio::test]
+async fn default_accept_stays_wildcard_without_toolkit_accept() {
+    let e = env();
+    let (port, seen) = http_server().await;
+    let tier1 = demo_tier1(e.dir.path(), port, false);
+    let tk = tier1.toolkit("demo_http").unwrap();
+    assert!(tk.accept.is_none());
+    let r = call(&get_thing(&tier1, tk), tk, None, 5.0, 65536, true).await;
+    assert_eq!(r.outcome, OUTCOME_OK, "{}", r.stderr);
+    let accepts: Vec<String> =
+        seen.lock().iter().flat_map(|(_, h, _)| h.iter().filter(|(k, _)| k == "accept").map(|(_, v)| v.clone())).collect();
+    assert_eq!(accepts, vec!["*/*".to_string()]);
+}

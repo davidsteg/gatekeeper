@@ -967,7 +967,7 @@ pub async fn run_with(
         headers.insert(0, ("Content-Length".into(), "0".into()));
     }
     for (k, v) in [
-        ("Accept", "*/*"),
+        ("Accept", toolkit.accept.as_deref().unwrap_or("*/*")),
         ("Accept-Encoding", "gzip, deflate"),
         ("Connection", "keep-alive"),
         ("User-Agent", USER_AGENT),

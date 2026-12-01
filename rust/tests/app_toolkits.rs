@@ -389,7 +389,7 @@ fn protected_resources_stays_redeploy_only() {
     let err = propose(&e, "files", json!({"protected_resources": [], "limits": 1}), "update").unwrap_err();
     assert_eq!(
         err.message,
-        "Cannot propose changing ['limits', 'protected_resources'] -- only ['allowed_cidrs', 'allowed_hosts', \
+        "Cannot propose changing ['limits', 'protected_resources'] -- only ['accept', 'allowed_cidrs', 'allowed_hosts', \
          'allowed_methods', 'allowed_path_prefixes', 'binaries', 'denied_args', 'executor', 'max_output_bytes', \
          'max_timeout_seconds', 'path_roots', 'redact_secrets', 'redirect_allowed_hosts', 'run_as'] are writable via an update proposal. protected_resources \
          has no proposal path -- edit toolkits.yaml and reload (SIGHUP or restart)."
@@ -407,7 +407,7 @@ fn update_writable_fields_is_exactly_these() {
     assert_eq!(
         f,
         [
-            "allowed_cidrs", "allowed_hosts", "allowed_methods", "allowed_path_prefixes", "binaries", "denied_args",
+            "accept", "allowed_cidrs", "allowed_hosts", "allowed_methods", "allowed_path_prefixes", "binaries", "denied_args",
             "executor", "max_output_bytes", "max_timeout_seconds", "path_roots", "redact_secrets",
             "redirect_allowed_hosts", "run_as",
         ]
@@ -444,7 +444,7 @@ fn deploy_update_rejects_unknown_toolkit_and_rechecks_fields() {
     let err = e.proposals.deploy(&item.id, "root").unwrap_err();
     assert_eq!(
         err.message,
-        "Cannot change ['protected_resources'] at runtime -- only ['allowed_cidrs', 'allowed_hosts', \
+        "Cannot change ['protected_resources'] at runtime -- only ['accept', 'allowed_cidrs', 'allowed_hosts', \
          'allowed_methods', 'allowed_path_prefixes', 'binaries', 'denied_args', 'executor', 'max_output_bytes', \
          'max_timeout_seconds', 'path_roots', 'redact_secrets', 'redirect_allowed_hosts', 'run_as'] are writable via an update proposal."
     );
