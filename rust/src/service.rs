@@ -676,6 +676,7 @@ impl Service {
                         follow_redirect: tool.follow_redirect.clone(),
                         tail_lines: tool.output_tail_lines,
                         mask_secrets: toolkit.redact_secrets,
+                        response_fields: tool.response_fields.clone(),
                     };
                     let main = execute::http::run_with(
                         &req.method,
@@ -938,6 +939,7 @@ impl Service {
             command,
             body_files: result.body_files.clone(),
             body_git_objects: result.body_git_objects.clone(),
+            body_urls: result.body_urls.clone(),
             redirect: result.redirect.clone(),
         })?;
         result.structured = toolkit.structured_content;

@@ -115,7 +115,7 @@ async fn call(e: &crate::credentials::tests::Env, t: &Tier1, tool: &ToolDef, met
     // m4 fix (140G): mirrors service.rs:678 (`mask_secrets: toolkit.redact_secrets`)
     // instead of hardcoding true, so toggling the toolkit field here actually
     // changes behaviour.
-    let opts = HttpOptions { follow_redirect: tool.follow_redirect.clone(), tail_lines: tool.output_tail_lines, mask_secrets: tk.redact_secrets };
+    let opts = HttpOptions { follow_redirect: tool.follow_redirect.clone(), tail_lines: tool.output_tail_lines, mask_secrets: tk.redact_secrets, ..Default::default() };
     run_with(method, &req.path, &req.query, None, None, tk, Some(&e.store), 20.0, max, true, None, &opts).await.unwrap()
 }
 

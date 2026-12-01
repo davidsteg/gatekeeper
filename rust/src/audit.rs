@@ -111,6 +111,9 @@ pub struct CallRecord {
     /// Git objects an `http` body sent via `from_git_object` (FR
     /// body-source, 1.31.0): repo, commit, path and size, never content.
     pub body_git_objects: Vec<crate::execute::git_object::GitObjectMeta>,
+    /// URLs an `http` body fetched via `from_url` (1.36.0): host, size
+    /// and sha256, never the URL's path or query, never content.
+    pub body_urls: Vec<crate::execute::url_fetch::UrlFetchMeta>,
     /// An `http` tool's followed (or refused) redirect hop (1.30.0):
     /// statuses and host, never the URL.
     pub redirect: Option<Value>,
@@ -317,6 +320,15 @@ impl AuditLog {
                 })
                 .collect();
             event.insert("git_objects".into(), Value::Array(git_objects));
+        }
+        // Absent when the call fetched no URL. Host, size and sha256 only.
+        if !record.body_urls.is_empty() {
+            let fetched: Vec<Value> = record
+                .body_urls
+                .into_iter()
+                .map(|meta| serde_json::json!({"host": meta.host, "bytes": meta.bytes, "sha256": meta.sha256}))
+                .collect();
+            event.insert("fetched".into(), Value::Array(fetched));
         }
         if let Some(redirect) = record.redirect {
             event.insert("redirect".into(), redirect);

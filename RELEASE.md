@@ -1,3 +1,20 @@
+## 1.36.0
+
+New `http` body source `from_url`: gatekeeper fetches a file itself, under Tier 1 fetch rules, and sends it on -- large files reach a target API without passing through the agent as base64. New per-tool `response_fields`. Draft tool `gitea.file_fetch_feat` (`docs/drafts/gitea_file_fetch_feat.yaml`).
+
+### Added
+
+- **Body field `{from_url: '{url}', sha256: '{sha256}', encoding: base64}`.** `execute::url_fetch` fetches the URL just before the request is sent and puts the bytes, base64-encoded, into the body. `from_url` (required) and `sha256` (optional) must each be the single placeholder of a declared string parameter; a tool with one cannot be category `read`, cannot use `raw_param`, and a `verify.body` cannot carry one.
+- **Tier 1 toolkit fields `fetch_allowed_cidrs`, `fetch_allowed_hosts`, `fetch_max_bytes`** (`http` only). Both lists empty (the default) = this toolkit may not fetch; a tool with `from_url` on such a toolkit does not load. An address literal must be inside `fetch_allowed_cidrs`; a hostname must be in `fetch_allowed_hosts` (exact) and every address it resolves to must be inside `fetch_allowed_cidrs` or public. `fetch_max_bytes` defaults to 25 MiB, ceiling 64 MiB.
+- **Fetch rules, not configurable.** `http`/`https` only, no userinfo, no control characters, at most 2048 characters. Loopback, link-local (every cloud metadata endpoint included), unspecified, multicast, broadcast, `0/8` and the known metadata addresses outside link-local (Alibaba, Oracle, AWS IPv6; IPv4-mapped forms included) are refused whatever the lists say. DNS rebinding: every answer is checked and the connection goes to the checked address, with no second lookup. At most 3 redirects, each re-checked by the same rules (a hop to a disallowed host is a denial). No credential, cookie or toolkit header is sent: only `Host`, `Accept`, `Accept-Encoding: identity`, `User-Agent`; a non-identity `Content-Encoding` is refused. Streaming read with a hard byte cap and one 60 s deadline. If `sha256` is given, a mismatch is a denial and nothing is sent to the target.
+- **Audit and answer.** The audit record gets `fetched: [{host, bytes, sha256}]`. The URL's path and query never appear (they can carry a signed token), and the content never does. Denial texts name the host at most.
+- **Tool field `response_fields: [commit.sha, files.0.size, ...]`** (`http`). A 2xx JSON answer is cut down to exactly these dotted scalar paths; an object leaf is withheld, an answer that does not parse is withheld entirely. With a `from_url` body the answer also carries `fetched`. Excludes `output_tail_lines`. This keeps Gitea's FilesResponse, which echoes the uploaded file as base64, away from the agent.
+- **Response head timeout for fetched bodies.** A request whose body carries fetched content waits for the response head up to the tool's own `timeout_seconds` instead of the short default, since the target (Gitea committing a large file) answers only when done.
+
+### Fixed
+
+- **CI `npm audit` gate.** `frontend/package-lock.json` pins `react-router` 7.18.7 and the dev-only `cross-spawn` 7.1.2 (same lockfile-only change as the 1.35.0 branch).
+
 ## 1.33.0
 
 New bounded `kuma` operation `monitor_delete`; `monitor_pause`/`monitor_resume` now work on any existing monitor, hand-made ones included.

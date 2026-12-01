@@ -1,0 +1,41 @@
+# DRAFT (1.36.0) -- not live. Tier 1 (toolkits.yaml, gitea toolkit) needs:
+#   fetch_allowed_cidrs: ["10.10.200.0/24"]   # LAN only by default
+#   fetch_allowed_hosts: []                   # add exact names explicitly
+#   fetch_max_bytes: 26214400                 # 25 MiB (ceiling 64 MiB)
+#   allowed_methods must include POST, allowed_path_prefixes must cover
+#   /api/v1/repos/bridgemill/
+# Gitea's POST /contents with operation "upload" creates or updates the
+# file; "new_branch" is NOT used, so the feat/* branch must exist (create
+# it first with gitea.ref_create_feat). Branch pattern forbids main.
+- id: gitea.file_fetch_feat
+  toolkit: gitea
+  version: 1
+  title: Fetch file by URL into a feat/* branch
+  description: >-
+    Gatekeeper fetches the file at url itself (LAN / fetch allowlist only,
+    no credential, max fetch_max_bytes, optional sha256 check) and commits
+    it to path on an existing feat/* branch of bridgemill/<repo> (create or
+    update). Returns commit sha, path, size and sha256 -- never the content.
+    Never main. NOT IDEMPOTENT.
+  category: write_external
+  enabled: false
+  idempotent: false
+  method: POST
+  path: /api/v1/repos/bridgemill/{repo}/contents
+  body:
+    branch: "{branch}"
+    message: "{commit_message}"
+    files:
+      - operation: upload
+        path: "{path}"
+        content: {from_url: "{url}", sha256: "{sha256}", encoding: base64}
+  response_fields: [commit.sha, commit.html_url, files.0.path, files.0.size, files.0.sha]
+  parameters:
+    repo: {type: enum, values: [optimarr, argus, castorcloud, subsyncarr, onyx, 3d-printer], required: true}
+    branch: {type: string, pattern: "^feat/[A-Za-z0-9._/-]+$", required: true}
+    path: {type: string, pattern: "^(?!/)(?!.*(^|/)\\.\\.(/|$))[A-Za-z0-9._/-]{1,400}$", required: true}
+    url: {type: string, pattern: "^https?://[^\\s]{1,2040}$", required: true}
+    commit_message: {type: string, pattern: "^[^\\x00-\\x1f]{1,200}$", required: true}
+    sha256: {type: string, pattern: "^[0-9a-fA-F]{64}$"}
+  timeout_seconds: 120
+  max_output_bytes: 65536

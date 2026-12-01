@@ -126,6 +126,13 @@ item.
   fixtures of its output. Only the vendored Google and Microsoft CLI
   scripts (`scripts/`) are still Python.
 
+- `http` body source `from_url` (1.36.0): gatekeeper fetches a file under
+  the toolkit's Tier 1 `fetch_allowed_cidrs`/`fetch_allowed_hosts`/
+  `fetch_max_bytes` (SSRF and rebinding checked per hop, no credential,
+  optional sha256) and sends it base64 in the body. Per-tool
+  `response_fields` trims a 2xx JSON answer to named scalar paths. Draft
+  `gitea.file_fetch_feat`.
+
 ## Not implemented (by design or not yet)
 
 - **A browser smoke test of the console in CI.** The console migration is

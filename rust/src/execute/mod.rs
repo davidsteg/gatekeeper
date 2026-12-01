@@ -25,6 +25,7 @@ pub mod microsoft;
 pub mod opencode;
 pub mod ssh;
 pub mod truenas;
+pub mod url_fetch;
 
 /// Outcome states. `unknown` is the important one: on timeout it is
 /// undecided whether the operation completed on the other side (FR-6.9).
@@ -61,6 +62,10 @@ pub struct ExecResult {
     /// body-source, 1.31.0): repo, resolved commit, path and size, for
     /// the audit record. Never their content.
     pub body_git_objects: Vec<git_object::GitObjectMeta>,
+    /// The URLs an `http` body fetched via `from_url` (1.36.0): host,
+    /// size and sha256, for the audit record. Never the URL's path or
+    /// query, never the content.
+    pub body_urls: Vec<url_fetch::UrlFetchMeta>,
     /// Set from the toolkit's `structured_content` (1.25.0): the MCP
     /// result also carries the outcome as `structuredContent`.
     pub structured: bool,
@@ -91,6 +96,7 @@ impl ExecResult {
             denial_detail: None,
             body_files: Vec::new(),
             body_git_objects: Vec::new(),
+            body_urls: Vec::new(),
             structured: false,
             redirect: None,
         }
@@ -118,6 +124,11 @@ impl ExecResult {
 
     pub fn read_git_objects(mut self, body_git_objects: Vec<git_object::GitObjectMeta>) -> Self {
         self.body_git_objects = body_git_objects;
+        self
+    }
+
+    pub fn fetched_urls(mut self, body_urls: Vec<url_fetch::UrlFetchMeta>) -> Self {
+        self.body_urls = body_urls;
         self
     }
 }

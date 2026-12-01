@@ -346,6 +346,14 @@ pub struct ToolDef {
     /// [`crate::execute::http::TAIL_READ_CAP`]) and return only its last
     /// N lines; `max_output_bytes` applies to those.
     pub output_tail_lines: Option<usize>,
+    /// The body has a `from_url` field (1.36.0): gatekeeper fetches that
+    /// URL itself, under the toolkit's Tier 1 `fetch_allowed_*` rules,
+    /// and sends the bytes on ([`body_url_fields`]).
+    pub fetches_url: bool,
+    /// `response_fields: [commit.sha, ...]` (1.36.0): a 2xx JSON answer
+    /// is cut down to these dotted scalar paths before it reaches the
+    /// agent (`execute::http::pick_fields`).
+    pub response_fields: Option<Vec<String>>,
 
     // -- `truenas` --
     pub rpc_method: Option<String>,
@@ -995,6 +1003,13 @@ pub fn validate_against_tier1(tool: &ToolDef, toolkit: &Toolkit) -> ConfigResult
                     )));
                 }
             }
+            // A body `from_url` makes gatekeeper fetch a URL itself
+            // (1.36.0): only where the toolkit's Tier 1 says so.
+            if tool.fetches_url && !toolkit.allows_fetch() {
+                return Err(ConfigError::tier1(format!(
+                    "{where_}: body 'from_url' needs fetch_allowed_cidrs or fetch_allowed_hosts on toolkit {tk_name}"
+                )));
+            }
             // A body `from_file` reads the gatekeeper host's disk, so its
             // root is Tier 1's to allow (FR-4.10), as for a local tool.
             if tool.max_file_bytes.is_some() {
@@ -1417,6 +1432,11 @@ pub fn parse_verify(value: &Value, where_: &str) -> ConfigResult<HttpVerify> {
             )))
         }
         Some(raw) => {
+            if !body_url_fields(Some(raw), where_)?.is_empty() {
+                return Err(ConfigError::new(format!(
+                    "{where_}: 'verify.body' cannot fetch 'from_url' -- a verify body must be a fixed template"
+                )));
+            }
             if !body_file_params(Some(raw), where_)?.is_empty() {
                 return Err(ConfigError::new(format!(
                     "{where_}: 'verify.body' cannot read 'from_file' -- a verify body must be a fixed template"
@@ -1649,6 +1669,130 @@ pub fn body_git_object_params(body: Option<&Value>, where_: &str) -> ConfigResul
     Ok(out)
 }
 
+/// A `from_url` body field (1.36.0): `{from_url: '{url}', sha256:
+/// '{sha256}', encoding: base64}`. `from_url` and the optional `sha256`
+/// are each the single placeholder of a declared string parameter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrlBodyField {
+    pub url_param: String,
+    pub sha256_param: Option<String>,
+}
+
+/// `{name}` -> `name`, for a template that is exactly one placeholder.
+fn single_placeholder(v: Option<&Value>) -> Option<&str> {
+    let Value::String(s) = v? else { return None };
+    let inner = s.strip_prefix('{')?.strip_suffix('}')?;
+    if inner.is_empty() || inner.contains(['{', '}']) {
+        return None;
+    }
+    Some(inner)
+}
+
+/// The body's `from_url` fields, in order (1.36.0). `Err` names the first
+/// malformed one -- mirrors [`body_file_params`].
+pub fn body_url_fields(body: Option<&Value>, where_: &str) -> ConfigResult<Vec<UrlBodyField>> {
+    fn walk(v: &Value, at: &str, where_: &str, out: &mut Vec<UrlBodyField>) -> ConfigResult<()> {
+        match v {
+            Value::Object(m) if m.contains_key("from_url") => {
+                let mut unknown: Vec<&str> = m
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|k| !["from_url", "sha256", "encoding"].contains(k))
+                    .collect();
+                unknown.sort();
+                if !unknown.is_empty() {
+                    return Err(ConfigError::new(format!(
+                        "{where_}: '{at}' fetches a URL and takes only 'from_url', 'sha256' and 'encoding' \
+                         -- unknown fields {}",
+                        repr_list(&unknown)
+                    )));
+                }
+                let Some(url_param) = single_placeholder(m.get("from_url")) else {
+                    return Err(ConfigError::new(format!(
+                        "{where_}: '{at}.from_url' must be the single placeholder of a declared parameter, \
+                         e.g. '{{{{url}}}}'"
+                    )));
+                };
+                let sha256_param = match m.get("sha256") {
+                    None | Some(Value::Null) => None,
+                    other => match single_placeholder(other) {
+                        Some(name) => Some(name.to_string()),
+                        None => {
+                            return Err(ConfigError::new(format!(
+                                "{where_}: '{at}.sha256' must be the single placeholder of a declared parameter"
+                            )))
+                        }
+                    },
+                };
+                if sha256_param.as_deref() == Some(url_param) {
+                    return Err(ConfigError::new(format!(
+                        "{where_}: '{at}' needs two distinct parameters for 'from_url' and 'sha256'"
+                    )));
+                }
+                match m.get("encoding") {
+                    Some(Value::String(e)) if BODY_FILE_ENCODINGS.contains(&e.as_str()) => {}
+                    other => {
+                        return Err(ConfigError::new(format!(
+                            "{where_}: '{at}.encoding' must be one of {}, not {}",
+                            repr_list(BODY_FILE_ENCODINGS),
+                            repr_value(other.unwrap_or(&Value::Null))
+                        )))
+                    }
+                }
+                out.push(UrlBodyField { url_param: url_param.to_string(), sha256_param });
+            }
+            Value::Object(m) => {
+                for (k, x) in m {
+                    walk(x, &format!("{at}.{k}"), where_, out)?;
+                }
+            }
+            Value::Array(a) => {
+                for (i, x) in a.iter().enumerate() {
+                    walk(x, &format!("{at}[{i}]"), where_, out)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    if let Some(b) = body {
+        walk(b, "body", where_, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// The most paths one `response_fields` list may name (1.36.0).
+pub const MAX_RESPONSE_FIELDS: usize = 20;
+
+/// `response_fields: [commit.sha, files.0.size]` (1.36.0): 1 to
+/// [`MAX_RESPONSE_FIELDS`] dotted paths of letters, digits and `_`.
+pub fn parse_response_fields(value: &Value, where_: &str) -> ConfigResult<Vec<String>> {
+    let bad = || {
+        ConfigError::new(format!(
+            "{where_}: 'response_fields' must be a list of 1 to {MAX_RESPONSE_FIELDS} dotted paths \
+             (letters, digits, '_', e.g. 'commit.sha')"
+        ))
+    };
+    let Value::Array(items) = value else { return Err(bad()) };
+    if items.is_empty() || items.len() > MAX_RESPONSE_FIELDS {
+        return Err(bad());
+    }
+    let mut out = Vec::new();
+    for item in items {
+        let Value::String(s) = item else { return Err(bad()) };
+        let ok = s.len() <= 200
+            && s.split('.').all(|seg| !seg.is_empty() && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        if !ok {
+            return Err(bad());
+        }
+        if !out.contains(s) {
+            out.push(s.clone());
+        }
+    }
+    Ok(out)
+}
+
 /// The fields any tool spec may carry, whatever its executor. `executor`
 /// is only a reminder for the reader; it has to name the toolkit's own.
 const COMMON_TOOL_FIELDS: &[&str] = &[
@@ -1723,6 +1867,7 @@ fn executor_tool_fields(executor: &str) -> &'static [&'static str] {
             "output_tail_lines",
             "path",
             "query",
+            "response_fields",
             "verify",
         ],
         "truenas" => &["job", "method", "params"],
@@ -1918,6 +2063,8 @@ fn parse_tool(spec: &Value, tier1: &Tier1) -> ConfigResult<ToolDef> {
         verify: None,
         follow_redirect: None,
         output_tail_lines: None,
+        fetches_url: false,
+        response_fields: None,
         rpc_method: None,
         rpc_job: false,
         params_template: None,
@@ -2120,6 +2267,52 @@ fn parse_tool(spec: &Value, tier1: &Tier1) -> ConfigResult<ToolDef> {
             }
             if let Some(raw) = get_some(spec, "output_tail_lines") {
                 tool.output_tail_lines = Some(crate::validate::parse_output_tail_lines(raw, where_)?);
+            }
+            // A body `from_url` field (1.36.0): gatekeeper fetches the URL
+            // itself; both placeholders name declared string parameters.
+            let url_fields = body_url_fields(tool.body_template.as_ref(), where_)?;
+            for field in &url_fields {
+                let mut roles = vec![("from_url", &field.url_param)];
+                if let Some(sha) = &field.sha256_param {
+                    roles.push(("sha256", sha));
+                }
+                for (role, name) in roles {
+                    match parameters.get(name) {
+                        Some(p) if p.ptype == "string" => {}
+                        _ => {
+                            return Err(ConfigError::new(format!(
+                                "{where_}: body reads '{role}' {}, which is not a declared parameter of type 'string'",
+                                repr_str(name)
+                            )))
+                        }
+                    }
+                }
+                if parameters.get(&field.url_param).is_some_and(|p| !p.required) {
+                    return Err(ConfigError::new(format!(
+                        "{where_}: the 'from_url' parameter {} must be required",
+                        repr_str(&field.url_param)
+                    )));
+                }
+            }
+            if !url_fields.is_empty() {
+                if tool.category == "read" {
+                    return Err(ConfigError::new(format!(
+                        "{where_}: a body 'from_url' field sends fetched content to the target -- \
+                         its category cannot be 'read'"
+                    )));
+                }
+                if tool.body_raw_param.is_some() {
+                    return Err(ConfigError::new(format!("{where_}: a raw_param body cannot carry 'from_url'")));
+                }
+                tool.fetches_url = true;
+            }
+            if let Some(raw) = get_some(spec, "response_fields") {
+                if tool.output_tail_lines.is_some() {
+                    return Err(ConfigError::new(format!(
+                        "{where_}: 'response_fields' and 'output_tail_lines' exclude each other"
+                    )));
+                }
+                tool.response_fields = Some(parse_response_fields(raw, where_)?);
             }
             // Every brace in an http path/query template must be exactly
             // `{<declared parameter>}` (1.27.0) -- before, `{name?}`,

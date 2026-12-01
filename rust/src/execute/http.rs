@@ -98,6 +98,12 @@ pub struct HttpOptions {
     /// secret the cap split in two -- masking there is the same
     /// best-effort pass `service.rs` always ran, not a new guarantee.
     pub mask_secrets: bool,
+    /// The tool's `response_fields` (1.36.0): a 2xx JSON answer is cut
+    /// down to exactly these dotted paths, so an API that echoes the
+    /// uploaded content back (Gitea's FilesResponse) never returns it to
+    /// the agent. Anything that cannot be cut down is withheld, never
+    /// passed through.
+    pub response_fields: Option<Vec<String>>,
 }
 
 /// The redirect statuses `follow_redirect` acts on.
@@ -111,7 +117,7 @@ fn is_redirect(status: u16) -> bool {
 const HTTPX_DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The request headers httpx adds to every request.
-const USER_AGENT: &str = concat!("gatekeeper/", env!("CARGO_PKG_VERSION"));
+pub(super) const USER_AGENT: &str = concat!("gatekeeper/", env!("CARGO_PKG_VERSION"));
 
 // -- Shared network helpers (also used by the truenas and ssh executors) --
 
@@ -666,18 +672,39 @@ pub fn read_body_file(path: &str, root: &str, max_bytes: u64) -> Result<Vec<u8>,
 /// [`crate::execute::git_object::GitObjectMeta`], both for the audit
 /// record only -- never their content. Runs before any connection, so a
 /// refused file or object means nothing was sent.
-pub async fn fill_body_files(
-    body: &mut Value,
-) -> Result<(Vec<(String, u64)>, Vec<crate::execute::git_object::GitObjectMeta>), Denied> {
+pub async fn fill_body_files(body: &mut Value, toolkit: &Toolkit) -> Result<BodySources, Denied> {
     use base64::Engine as _;
 
     fn walk<'a>(
         v: &'a mut Value,
-        out_files: &'a mut Vec<(String, u64)>,
-        out_objects: &'a mut Vec<crate::execute::git_object::GitObjectMeta>,
+        toolkit: &'a Toolkit,
+        out: &'a mut BodySources,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Denied>> + Send + 'a>> {
         Box::pin(async move {
             match v {
+                Value::Object(m) if m.contains_key("from_url") => {
+                    // `from_url` (1.36.0): fetched here, under the toolkit's
+                    // Tier 1 fetch rules -- never by the agent.
+                    let text = |key: &str| {
+                        m.get(key)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+                    let (url, sha256) = (text("from_url"), text("sha256"));
+                    if text("encoding") != "base64" || !toolkit.allows_fetch() {
+                        return Err(Denied::new(
+                            DenialReason::Tier1Violation,
+                            "Body URL field without its limits.",
+                        ));
+                    }
+                    let max = toolkit.fetch_max_bytes.max(0) as u64;
+                    let sha = (!sha256.is_empty()).then_some(sha256.as_str());
+                    let (content, meta) =
+                        crate::execute::url_fetch::fetch_url(&url, sha, max, toolkit).await?;
+                    out.urls.push(meta);
+                    *v = Value::String(base64::engine::general_purpose::STANDARD.encode(&content));
+                }
                 Value::Object(m) if m.contains_key("from_file") => {
                     let text = |key: &str| m.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
                     let (path, root) = (text("from_file"), text("must_resolve_under"));
@@ -686,7 +713,7 @@ pub async fn fill_body_files(
                         return Err(Denied::new(DenialReason::Tier1Violation, "Body file field without its limits."));
                     }
                     let content = read_body_file(&path, &root, max)?;
-                    out_files.push((path, content.len() as u64));
+                    out.files.push((path, content.len() as u64));
                     *v = Value::String(base64::engine::general_purpose::STANDARD.encode(&content));
                 }
                 Value::Object(m) if m.contains_key("from_git_object") => {
@@ -704,17 +731,17 @@ pub async fn fill_body_files(
                         return Err(Denied::new(DenialReason::Tier1Violation, "Body git-object field without its limits."));
                     }
                     let (content, meta) = crate::execute::git_object::read_git_object(&repo, &commit, &path, max).await?;
-                    out_objects.push(meta);
+                    out.objects.push(meta);
                     *v = Value::String(base64::engine::general_purpose::STANDARD.encode(&content));
                 }
                 Value::Object(m) => {
                     for x in m.values_mut() {
-                        walk(x, out_files, out_objects).await?;
+                        walk(x, toolkit, out).await?;
                     }
                 }
                 Value::Array(a) => {
                     for x in a.iter_mut() {
-                        walk(x, out_files, out_objects).await?;
+                        walk(x, toolkit, out).await?;
                     }
                 }
                 _ => {}
@@ -722,10 +749,19 @@ pub async fn fill_body_files(
             Ok(())
         })
     }
-    let mut out_files = Vec::new();
-    let mut out_objects = Vec::new();
-    walk(body, &mut out_files, &mut out_objects).await?;
-    Ok((out_files, out_objects))
+    let mut out = BodySources::default();
+    walk(body, toolkit, &mut out).await?;
+    Ok(out)
+}
+
+/// What [`fill_body_files`] put into a body, for the audit record only:
+/// files `(path, size)`, git objects and fetched URLs (host, size,
+/// sha256) -- never content.
+#[derive(Debug, Default)]
+pub struct BodySources {
+    pub files: Vec<(String, u64)>,
+    pub objects: Vec<crate::execute::git_object::GitObjectMeta>,
+    pub urls: Vec<crate::execute::url_fetch::UrlFetchMeta>,
 }
 
 /// Bodies `verify.require_body` treats as "nothing there" -- what APIs
@@ -940,11 +976,13 @@ pub async fn run_with(
     }
     let mut body_files: Vec<(String, u64)> = Vec::new();
     let mut body_git_objects: Vec<crate::execute::git_object::GitObjectMeta> = Vec::new();
+    let mut body_urls: Vec<crate::execute::url_fetch::UrlFetchMeta> = Vec::new();
     if let Some(b) = body.as_mut() {
-        match fill_body_files(b).await {
-            Ok((files, objects)) => {
-                body_files = files;
-                body_git_objects = objects;
+        match fill_body_files(b, toolkit).await {
+            Ok(sources) => {
+                body_files = sources.files;
+                body_git_objects = sources.objects;
+                body_urls = sources.urls;
             }
             Err(denial) => return Ok(denied(denial)),
         }
@@ -1000,15 +1038,19 @@ pub async fn run_with(
         .untrusted(true)
         .read_files(body_files.clone())
         .read_git_objects(body_git_objects.clone())
+        .fetched_urls(body_urls.clone())
     };
     let failed_result = |exc: String, started: Instant| -> ExecResult {
         ExecResult::new(OUTCOME_FAILED, None, "", format!("Request failed: {exc}"), false, elapsed_ms(started))
             .untrusted(true)
             .read_files(body_files.clone())
             .read_git_objects(body_git_objects.clone())
+            .fetched_urls(body_urls.clone())
     };
 
-    let request = Prepared { scheme: scheme.clone(), host: host.clone(), addr: resolved.addr, method, target, headers, content };
+    let head_timeout = (!body_urls.is_empty()).then(|| seconds(timeout_seconds));
+    let request =
+        Prepared { scheme: scheme.clone(), host: host.clone(), addr: resolved.addr, method, target, headers, content, head_timeout };
     // PORT NOTE: one deadline for the headers *and* the body. httpx's own
     // timeouts are per read, so a target trickling a byte every few seconds
     // kept a call (and its scope's resource lock) for as long as it liked.
@@ -1035,7 +1077,11 @@ pub async fn run_with(
                 Err(denial) => {
                     let mut r = denied(denial);
                     r.redirect = Some(serde_json::json!({"from_status": status, "followed": false}));
-                    return Ok(r.untrusted(true).read_files(body_files.clone()).read_git_objects(body_git_objects.clone()));
+                    return Ok(r
+                        .untrusted(true)
+                        .read_files(body_files.clone())
+                        .read_git_objects(body_git_objects.clone())
+                        .fetched_urls(body_urls.clone()));
                 }
             };
             let hop_host = hop.host.clone();
@@ -1074,7 +1120,8 @@ pub async fn run_with(
             )
             .untrusted(true)
             .read_files(body_files.clone())
-            .read_git_objects(body_git_objects.clone());
+            .read_git_objects(body_git_objects.clone())
+            .fetched_urls(body_urls.clone());
             result.redirect = redirect_note;
             return Ok(result);
         }
@@ -1082,10 +1129,17 @@ pub async fn run_with(
 
     let max = max_output_bytes.max(0) as usize;
     let tail = options.tail_lines.filter(|_| (200..300).contains(&status));
+    let picking = options
+        .response_fields
+        .as_ref()
+        .filter(|_| (200..300).contains(&status));
     let reading = async {
-        match tail {
-            Some(_) => read_capped(response_body, &response_headers, TAIL_READ_CAP).await,
-            None => read_capped(response_body, &response_headers, max).await,
+        match (tail, picking) {
+            (_, Some(_)) => {
+                read_capped(response_body, &response_headers, RESPONSE_FIELDS_READ_CAP).await
+            }
+            (Some(_), None) => read_capped(response_body, &response_headers, TAIL_READ_CAP).await,
+            (None, None) => read_capped(response_body, &response_headers, max).await,
         }
     };
     let (raw, mut truncated) = match tokio::time::timeout_at(deadline, reading).await {
@@ -1097,7 +1151,39 @@ pub async fn run_with(
     let content_type = header_text(&response_headers, "content-type");
     let mut stdout = String::from_utf8_lossy(&raw).into_owned();
     let mut tail_note = String::new();
-    if let Some(n) = tail {
+    if let Some(paths) = picking {
+        // `response_fields` (1.36.0): only the named leaves, or nothing.
+        let picked = if truncated {
+            None
+        } else {
+            serde_json::from_slice::<Value>(&raw)
+                .ok()
+                .map(|doc| pick_fields(&doc, paths))
+        };
+        truncated = false;
+        // What gatekeeper fetched itself (`from_url`) is part of the answer
+        // too: host, size and sha256 -- never the URL's path, never content.
+        let picked = picked.map(|mut v| {
+            if let (Value::Object(m), false) = (&mut v, body_urls.is_empty()) {
+                let fetched: Vec<Value> = body_urls
+                    .iter()
+                    .map(|meta| serde_json::json!({"host": meta.host, "bytes": meta.bytes, "sha256": meta.sha256}))
+                    .collect();
+                m.insert("fetched".into(), Value::Array(fetched));
+            }
+            v
+        });
+        stdout = match picked {
+            Some(v) => pyjson::dumps_with(&v, &pyjson::Opts::unicode()),
+            None => {
+                tail_note =
+                    "The response could not be parsed as JSON within the read cap; it is withheld \
+                             (response_fields)."
+                        .to_string();
+                String::new()
+            }
+        };
+    } else if let Some(n) = tail {
         if truncated {
             tail_note = format!(
                 "The response is larger than {} MiB; these are the last lines of its first {} MiB, not of the whole body.",
@@ -1169,9 +1255,43 @@ pub async fn run_with(
     let mut result = ExecResult::new(outcome, Some(status as i64), stdout, stderr, truncated, elapsed_ms(started))
         .untrusted(true)
         .read_files(body_files)
-        .read_git_objects(body_git_objects);
+        .read_git_objects(body_git_objects)
+        .fetched_urls(body_urls);
     result.redirect = redirect_note;
     Ok(result)
+}
+
+/// How much of a 2xx body `response_fields` reads at most (1.36.0): an API
+/// that echoes an uploaded file back as base64 (Gitea's FilesResponse for
+/// a 25 MiB file is ~34 MiB) must still parse, to be cut down.
+pub const RESPONSE_FIELDS_READ_CAP: usize = 64 << 20;
+
+/// Picks the dotted `paths` (`commit.sha`, `files.0.size`) out of `doc`
+/// into a flat object keyed by the path (1.36.0). A path that is not
+/// there maps to `null`. Never more than the named leaves -- the point is
+/// that nothing else of the answer reaches the agent.
+pub fn pick_fields(doc: &Value, paths: &[String]) -> Value {
+    let mut out = Map::new();
+    for path in paths {
+        let mut cur = Some(doc);
+        for seg in path.split('.') {
+            cur = match cur {
+                Some(Value::Object(m)) => m.get(seg),
+                Some(Value::Array(a)) => seg.parse::<usize>().ok().and_then(|i| a.get(i)),
+                _ => None,
+            };
+        }
+        let leaf = match cur {
+            Some(v @ (Value::String(_) | Value::Number(_) | Value::Bool(_) | Value::Null)) => {
+                v.clone()
+            }
+            // Only scalar leaves: a whole object could carry the content.
+            Some(_) => Value::String("<not a scalar, withheld>".into()),
+            None => Value::Null,
+        };
+        out.insert(path.clone(), leaf);
+    }
+    Value::Object(out)
 }
 
 /// The one hop of a tool's `follow_redirect` (1.30.0), checked before any
@@ -1233,7 +1353,7 @@ async fn redirect_hop(
         ("Connection".into(), "keep-alive".into()),
         ("User-Agent".into(), USER_AGENT.into()),
     ];
-    Ok(Prepared { scheme: "https".into(), host, addr, method: "GET".into(), target, headers, content: None })
+    Ok(Prepared { scheme: "https".into(), host, addr, method: "GET".into(), target, headers, content: None, head_timeout: None })
 }
 
 /// The last `n` lines of `text`; a final line ending does not count as an
@@ -1414,17 +1534,22 @@ fn quote_plus(s: &str) -> String {
 
 // -- Sending ------------------------------------------------------------
 
-struct Prepared {
-    scheme: String,
-    host: String,
-    addr: SocketAddr,
-    method: String,
-    target: String,
-    headers: Vec<(String, String)>,
-    content: Option<Vec<u8>>,
+pub(super) struct Prepared {
+    pub(super) scheme: String,
+    pub(super) host: String,
+    pub(super) addr: SocketAddr,
+    pub(super) method: String,
+    pub(super) target: String,
+    pub(super) headers: Vec<(String, String)>,
+    pub(super) content: Option<Vec<u8>>,
+    /// How long to wait for the response head once the request is sent
+    /// (1.36.0): `None` is httpx's 5 s. A body carrying fetched content
+    /// (`from_url`) waits up to the call's own timeout, since the target
+    /// (e.g. Gitea committing a large file) answers only once done.
+    pub(super) head_timeout: Option<Duration>,
 }
 
-enum Failure {
+pub(super) enum Failure {
     Timeout,
     Http(String),
 }
@@ -1446,7 +1571,7 @@ impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Io for T {}
 
 /// Connects (5 s, like httpx's connect timeout, TLS handshake included),
 /// sends the request and waits for the response head (5 s read timeout).
-async fn send(req: &Prepared) -> Result<(u16, HeaderMap, Incoming), Failure> {
+pub(super) async fn send(req: &Prepared) -> Result<(u16, HeaderMap, Incoming), Failure> {
     // Tests that pin DNS to public addresses route the connection to a
     // loopback server instead, recording where it would have gone.
     #[cfg(test)]
@@ -1492,7 +1617,7 @@ async fn send(req: &Prepared) -> Result<(u16, HeaderMap, Incoming), Failure> {
     }
     let body = Full::new(Bytes::from(req.content.clone().unwrap_or_default()));
     let request = builder.body(body).map_err(|e| Failure::Http(e.to_string()))?;
-    let response = match tokio::time::timeout(HTTPX_DEFAULT_TIMEOUT, sender.send_request(request)).await {
+    let response = match tokio::time::timeout(req.head_timeout.unwrap_or(HTTPX_DEFAULT_TIMEOUT), sender.send_request(request)).await {
         Err(_) => return Err(Failure::Timeout),
         Ok(Err(e)) => return Err(Failure::Http(hyper_error(&e))),
         Ok(Ok(r)) => r,
@@ -1502,7 +1627,7 @@ async fn send(req: &Prepared) -> Result<(u16, HeaderMap, Incoming), Failure> {
 }
 
 /// The text httpx gave the common transport failures.
-fn hyper_error(e: &hyper::Error) -> String {
+pub(super) fn hyper_error(e: &hyper::Error) -> String {
     if e.is_incomplete_message() {
         "Server disconnected without sending a response.".into()
     } else {

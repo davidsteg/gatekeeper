@@ -279,6 +279,31 @@ pub fn resolve_body_template(template: &Value, values: &Values) -> Result<Value,
             }
             Ok(Value::String(substitute(s, values)))
         }
+        // A `from_url` field (1.36.0): the URL and the optional sha256 are
+        // single placeholders (checked at load time). Resolved here as
+        // whole values -- never re-substituted -- into the marker
+        // `execute::http::fill_body_files` replaces by the fetched bytes.
+        // An optional sha256 parameter the caller left out is "", which
+        // the executor reads as "no check".
+        Value::Object(m) if m.contains_key("from_url") => {
+            let pick = |key: &str| -> Result<String, Denied> {
+                let Some(Value::String(t)) = m.get(key) else { return Ok(String::new()) };
+                let name = t.trim_start_matches('{').trim_end_matches('}');
+                match values.get(name) {
+                    Some(v) => Ok(v.clone()),
+                    None if key == "sha256" => Ok(String::new()),
+                    None => Err(denied(
+                        DenialReason::ParamMissing,
+                        format!("Body URL field needs parameter {}.", repr_str(name)),
+                    )),
+                }
+            };
+            let mut marker = Map::new();
+            marker.insert("from_url".into(), Value::String(pick("from_url")?));
+            marker.insert("sha256".into(), Value::String(pick("sha256")?));
+            marker.insert("encoding".into(), m.get("encoding").cloned().unwrap_or(Value::Null));
+            Ok(Value::Object(marker))
+        }
         Value::Object(m) => {
             let mut out = Map::new();
             for (k, v) in m {

@@ -161,6 +161,33 @@ outside `allowed_hosts` disables the tool at load). Executor-side refusals
 are audited as the call's `denial_reason`/`detail` (names and addresses,
 never a secret); the outcome stays `failed`.
 
+**Server-side fetch: body `from_url` (1.36.0).** A body field
+`{from_url: '{url}', sha256: '{sha256}', encoding: base64}` makes gatekeeper
+fetch the URL itself (`execute/url_fetch.rs`) and put the bytes, base64, into
+the request, so a large file never travels through the agent. It needs the
+toolkit's Tier 1 `fetch_allowed_cidrs` and/or `fetch_allowed_hosts`. Without
+them the tool does not load. `fetch_max_bytes` defaults to 25 MiB and has a
+64 MiB ceiling. The fetch has its own target rules, separate from
+`allowed_*`:
+- `http(s)` only, no userinfo.
+- An address literal must be in `fetch_allowed_cidrs`.
+- A name must be in `fetch_allowed_hosts`, and every address it resolves to
+  must be in `fetch_allowed_cidrs` or public.
+- Loopback, link-local, metadata, multicast and unspecified addresses are
+  always refused.
+- The connection goes to the checked address, so there is no second lookup.
+- At most 3 redirects, each re-checked.
+- No credential or toolkit header is sent, and only identity encoding is
+  accepted.
+- The body is streamed with a byte cap under a 60 s deadline.
+- An optional sha256 must match before anything goes to the target.
+
+The audit record keeps `fetched: [{host, bytes, sha256}]`. The URL path and
+query (possibly a signed token) and the content are never stored. A tool's
+`response_fields` cuts a 2xx JSON answer down to named scalar paths, which
+keeps an API that echoes the upload (Gitea's FilesResponse) from returning
+it to the agent.
+
 **Query parameters and template syntax (1.27.0).** A `query` key whose
 template names only `required: false` parameters the agent did not supply
 is left out of the request entirely (no key, no empty value); one required

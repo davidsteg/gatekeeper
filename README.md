@@ -351,6 +351,7 @@ and [REQUIREMENTS.md](REQUIREMENTS.md) (FR-2.8 to FR-3.7) for the spec.
 - **Agent mailbox.** `agent.send_message` and `agent.read_messages` let identities leave each other messages. The sender is always the authenticated identity; delivery happens on the recipient's next call.
 - **Release-bound artifacts.** Files built from fixed repository paths can ship inside the image with a sha256 manifest and be read or handed over through `artifact.*` tools. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#release-bound-artifacts).
 - **`run_as` for file toolkits.** A `file` toolkit can perform its operations as another user when the container has `CAP_SETUID`/`CAP_SETGID`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#running-file-operations-as-another-user-run_as).
+- **Server-side fetch.** An `http` tool body can carry `{from_url: ..., sha256: ...}`. Gatekeeper then fetches the file itself, under the toolkit's Tier 1 `fetch_allowed_*` rules, and sends it on, so large uploads skip the agent. `response_fields` keeps the answer to named fields. Example: [docs/drafts/gitea_file_fetch_feat.yaml](docs/drafts/gitea_file_fetch_feat.yaml).
 - **Health endpoints** at `/health/live` and `/health/ready`, the latter probing each executor.
 
 ---

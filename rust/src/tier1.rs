@@ -170,6 +170,9 @@ pub const DEFAULT_MAILBOX_LIMIT: i64 = 200;
 pub const DEFAULT_MAX_TIMEOUT_SECONDS: i64 = 60;
 pub const DEFAULT_MAX_OUTPUT_BYTES: i64 = 65536;
 pub const DEFAULT_SSH_PORT: i64 = 22;
+/// Default and ceiling of an http toolkit's `fetch_max_bytes` (1.36.0).
+pub const DEFAULT_FETCH_MAX_BYTES: i64 = 25 * 1024 * 1024;
+pub const FETCH_MAX_BYTES_CEILING: i64 = 64 * 1024 * 1024;
 /// Rate-limit defaults (`count`, `window_seconds`) and the categories that
 /// always get one.
 pub const DEFAULT_RATE_LIMIT_COUNT: i64 = 60;
@@ -308,6 +311,20 @@ pub struct Toolkit {
     /// follow one redirect to (`follow_redirect`). Tier 1, so the
     /// console can only pick from it. Empty: no tool may follow.
     pub redirect_allowed_hosts: Vec<String>,
+    /// `http` only (1.36.0): where a body `from_url` field may fetch its
+    /// content from. An address literal must sit in `fetch_allowed_cidrs`;
+    /// a hostname must be in `fetch_allowed_hosts` and every address it
+    /// resolves to must be in `fetch_allowed_cidrs` or public. Loopback,
+    /// link-local (cloud metadata included), unspecified and multicast
+    /// addresses are refused whatever these lists say
+    /// (`execute::url_fetch`). Both empty (the default): no tool of this
+    /// toolkit may fetch.
+    pub fetch_allowed_cidrs: Vec<String>,
+    pub fetch_allowed_hosts: Vec<String>,
+    /// `http` only (1.36.0): the most bytes one `from_url` fetch may
+    /// return ([`DEFAULT_FETCH_MAX_BYTES`], at most
+    /// [`FETCH_MAX_BYTES_CEILING`]).
+    pub fetch_max_bytes: i64,
 
     // -- `truenas` executor only (FR-8.3a-f) --
     /// JSON-RPC 2.0 endpoint, e.g. `wss://truenas.lan/api/current`.
@@ -412,6 +429,9 @@ impl Default for Toolkit {
             allowed_cidrs: Vec::new(),
             allowed_hosts: Vec::new(),
             redirect_allowed_hosts: Vec::new(),
+            fetch_allowed_cidrs: Vec::new(),
+            fetch_allowed_hosts: Vec::new(),
+            fetch_max_bytes: DEFAULT_FETCH_MAX_BYTES,
             ws_url: None,
             tls_pin_sha256: Vec::new(),
             allowed_rpc_methods: Vec::new(),
@@ -524,6 +544,24 @@ impl Toolkit {
         self.allowed_cidrs
             .iter()
             .any(|cidr| ip_network(cidr).is_ok_and(|net| net.contains(&address)))
+    }
+
+    /// Whether a body `from_url` field may fetch at all (1.36.0).
+    pub fn allows_fetch(&self) -> bool {
+        !self.fetch_allowed_cidrs.is_empty() || !self.fetch_allowed_hosts.is_empty()
+    }
+
+    /// `fetch_allowed_cidrs` contains `address` (1.36.0).
+    pub fn in_fetch_cidrs(&self, address: IpAddr) -> bool {
+        self.fetch_allowed_cidrs
+            .iter()
+            .any(|cidr| ip_network(cidr).is_ok_and(|net| net.contains(&address)))
+    }
+
+    /// `fetch_allowed_hosts`: exact, case-insensitive (1.36.0).
+    pub fn allows_fetch_host(&self, host: &str) -> bool {
+        let host = normalize_hostname(host);
+        self.fetch_allowed_hosts.iter().any(|h| *h == host)
     }
 
     /// `allowed_hosts`: an exact, case-insensitive name match. True for
@@ -1853,6 +1891,31 @@ fn parse_toolkit(
                     spec.get("redirect_allowed_hosts"),
                     &format!("{where_}: redirect_allowed_hosts"),
                 )?;
+            }
+            // Where a body `from_url` field may fetch from (1.36.0).
+            tk.fetch_allowed_cidrs = str_tuple(
+                spec.get("fetch_allowed_cidrs"),
+                &format!("{where_}: fetch_allowed_cidrs"),
+            )?;
+            check_cidrs(
+                &tk.fetch_allowed_cidrs,
+                &format!("{where_}: fetch_allowed_cidrs"),
+            )?;
+            if spec
+                .get("fetch_allowed_hosts")
+                .is_some_and(|v| !v.is_null())
+            {
+                tk.fetch_allowed_hosts = parse_host_list(
+                    spec.get("fetch_allowed_hosts"),
+                    &format!("{where_}: fetch_allowed_hosts"),
+                )?;
+            }
+            tk.fetch_max_bytes = int_or(spec, "fetch_max_bytes", DEFAULT_FETCH_MAX_BYTES)?;
+            if !(1..=FETCH_MAX_BYTES_CEILING).contains(&tk.fetch_max_bytes) {
+                return Err(ConfigError::new(format!(
+                    "{where_}: fetch_max_bytes={} must be between 1 and {FETCH_MAX_BYTES_CEILING}",
+                    tk.fetch_max_bytes
+                )));
             }
         }
         "truenas" => {
