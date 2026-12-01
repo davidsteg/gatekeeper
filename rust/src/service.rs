@@ -575,6 +575,7 @@ impl Service {
                 }
                 "artifact" => Request::Artifact(validate::build_artifact_call(&t, &values, &toolkit)?),
                 "kuma" => Request::Kuma(validate::build_kuma_call(&t, &values, &toolkit)?),
+                "grafana" => Request::Grafana(validate::build_grafana_call(&t, &values, &toolkit)?),
                 "git" => Request::Git(validate::build_git_call(&t, &values, &toolkit)?),
                 "file" => Request::File,
                 _ => Request::Unknown,
@@ -807,6 +808,18 @@ impl Service {
                         execute::file::run(&call).await
                     }
                 }
+                Request::Grafana(operation) => {
+                    execute::grafana::run(
+                        &operation,
+                        &values,
+                        &toolkit,
+                        credentials,
+                        timeout_seconds as f64,
+                        max_output_bytes,
+                        Some(&redact),
+                    )
+                    .await?
+                }
                 Request::Kuma(operation) => {
                     execute::kuma::run(
                         &operation,
@@ -1018,6 +1031,7 @@ impl Service {
             "microsoft" => execute::microsoft::probe(toolkit).await,
             "opencode" => execute::opencode::probe(toolkit).await,
             "kuma" => execute::kuma::probe(toolkit).await,
+            "grafana" => execute::grafana::probe(toolkit).await,
             "git" => execute::git::probe(toolkit).await,
             "agent" => execute::agent::probe(toolkit).await,
             "artifact" => {
@@ -1177,7 +1191,12 @@ fn describe_request(request: &Request, values: &validate::Values, secret_names: 
         Request::Google { action, args, .. } | Request::Microsoft { action, args, .. } => {
             [action.clone(), quoted(args)].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
         }
-        Request::Opencode(op) | Request::Agent(op) | Request::Artifact(op) | Request::Kuma(op) | Request::Git(op) => {
+        Request::Opencode(op)
+        | Request::Agent(op)
+        | Request::Artifact(op)
+        | Request::Kuma(op)
+        | Request::Grafana(op)
+        | Request::Git(op) => {
             op.clone()
         }
         Request::File | Request::Unknown => return None,
@@ -1206,6 +1225,8 @@ enum Request {
     Agent(String),
     Artifact(String),
     Kuma(String),
+    /// One read-only `grafana` operation (1.37.0).
+    Grafana(String),
     Git(String),
     File,
     Unknown,

@@ -1,0 +1,115 @@
+# Example tools for the `grafana` executor (1.37.0) -- not loaded by
+# default; copy what you want into tools.yaml. They need a toolkit named
+# `grafana` (the ID prefix is the toolkit name), e.g.:
+#
+#   grafana:
+#     executor: grafana
+#     base_url: "http://grafana.lan:3000"
+#     allowed_cidrs: ["10.10.200.90/32"]
+#     allowed_grafana_operations: [promql_query, loki_query, alert_rule_get]
+#     grafana_datasources: [dg050ap8bcr9ce, loki-homelab]
+#     credential: grafana        # kind bearer, Viewer service-account token
+#     max_timeout_seconds: 30
+#     max_output_bytes: 16384
+#
+# `datasource` must be an enum the toolkit's grafana_datasources covers
+# (checked at load). The executor enforces its bounds whatever these
+# definitions say: query <= 2000 chars, PromQL <= 24 h with step >= 15 s,
+# LogQL <= 6 h and <= 200 lines, <= 200 series, answer <= 16 KB.
+
+tools:
+  - id: grafana.promql_query
+    toolkit: grafana
+    version: 1
+    title: PromQL query
+    description: >-
+      Runs one PromQL query against a Prometheus/VictoriaMetrics datasource,
+      instant (now) or range (the last `minutes`, every `step_seconds`).
+      Returns series with labels and values; at most 200 series and 16 KB.
+    category: read
+    idempotent: true
+    enabled: true
+    grafana_operation: promql_query
+    parameters:
+      datasource:
+        type: enum
+        required: true
+        values: [dg050ap8bcr9ce]
+        description: Datasource UID (dg050ap8bcr9ce = VictoriaMetrics).
+      query:
+        type: string
+        required: true
+        pattern: "^[^\\x00]{1,2000}$"
+        description: The PromQL expression, at most 2000 characters.
+      mode:
+        type: enum
+        required: false
+        values: [instant, range]
+        description: instant (default) or range.
+      minutes:
+        type: integer
+        required: false
+        minimum: 1
+        maximum: 1440
+        description: Range window in minutes, 1-1440 (default 60).
+      step_seconds:
+        type: integer
+        required: false
+        minimum: 15
+        maximum: 3600
+        description: Range step in seconds, 15-3600 (default 60).
+
+  - id: grafana.loki_query
+    toolkit: grafana
+    version: 1
+    title: LogQL query
+    description: >-
+      Runs one LogQL query against a Loki datasource over the last `minutes`.
+      Returns log lines newest first (timestamp, labels, line) with secrets
+      masked and IP addresses visible, or series for a metric query.
+    category: read
+    idempotent: true
+    enabled: true
+    grafana_operation: loki_query
+    parameters:
+      datasource:
+        type: enum
+        required: true
+        values: [loki-homelab]
+        description: Datasource UID (loki-homelab = Loki).
+      query:
+        type: string
+        required: true
+        pattern: "^[^\\x00]{1,2000}$"
+        description: The LogQL query, at most 2000 characters.
+      minutes:
+        type: integer
+        required: false
+        minimum: 1
+        maximum: 360
+        description: Window in minutes, 1-360 (default 60).
+      limit:
+        type: integer
+        required: false
+        minimum: 1
+        maximum: 200
+        description: Most log lines returned, 1-200 (default 100).
+
+  - id: grafana.alert_rule_get
+    toolkit: grafana
+    version: 1
+    title: Alert rules (all folders)
+    description: >-
+      Lists every Grafana alert rule of every folder and group: title,
+      folder, group, query (cut at 1000 chars), threshold, for, contact
+      point, provenance. Optionally only titles containing `title_contains`.
+    category: read
+    idempotent: true
+    enabled: true
+    grafana_operation: alert_rule_get
+    parameters:
+      title_contains:
+        type: string
+        required: false
+        pattern: "^[^\\x00-\\x1f]{1,200}$"
+        description: Case-insensitive substring of the rule title.

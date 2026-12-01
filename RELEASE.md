@@ -1,3 +1,16 @@
+## 1.37.0
+
+New read-only `grafana` executor: PromQL and LogQL queries against allowlisted datasources, and every alert rule of every folder.
+
+### Added
+
+- **`grafana` executor** with three fixed read operations, allowlisted per toolkit in `allowed_grafana_operations` (there is no write operation -- not denied, absent). Grafana is the toolkit's `base_url`, reached under `allowed_cidrs`/`allowed_hosts` like an `http` toolkit (resolved and re-checked before every request, connected to the checked address, no proxy, no redirect followed); the token is the toolkit's `credential` (kind `bearer`, a Viewer service account), sent only as a header. Only `GET` is ever sent. Every answer is `external_untrusted` and capped at 16 KB (or the tool's smaller `max_output_bytes`), cut at a whole item with `omitted`/`note` in the answer.
+  - **`promql_query`**: `datasource` (UID, an enum the toolkit's new `grafana_datasources` must cover -- checked at catalog load), `query` (1-2000 chars), `mode` `instant`|`range`, `minutes` (1-1440, default 60), `step_seconds` (15-3600, default 60). Before the query the datasource's type is read back from Grafana and must be `prometheus` (VictoriaMetrics included); at most 200 series (`series_total` reports the rest).
+  - **`loki_query`**: `datasource` (type `loki`), `query` (1-2000 chars), `minutes` (1-360), `limit` (1-200 lines). Lines newest first with timestamp and labels; each line passes `mask_secrets` (tokens, passwords, URL userinfo), IP addresses stay visible. A LogQL metric query returns series like PromQL.
+  - **`alert_rule_get`**: every rule of every folder and group, merged from the ruler API (folder titles, groups) and the provisioning API (provenance), each rule once: title, folder, group, query (cut at 1000 chars), condition, threshold(s), `for`, contact point, labels, paused, `provisioned` + `provenance`. Optional `title_contains` (case-insensitive, at most 200 chars). Grafana does not expose the provisioning file name, so `file` is always null.
+- Bounds are enforced twice -- in `validate::build_grafana_call` (an audited `param_invalid`/`tier1_violation` before anything is sent) and again in the executor. A tool for any of the three must be category `read` (catalog check).
+- Toolkit reference and example toolkit `grafana`.
+
 ## 1.33.0
 
 New bounded `kuma` operation `monitor_delete`; `monitor_pause`/`monitor_resume` now work on any existing monitor, hand-made ones included.

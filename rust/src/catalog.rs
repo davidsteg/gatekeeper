@@ -101,6 +101,15 @@ pub const ARTIFACT_OPERATION_PARAMS: &[(&str, OpParams)] = &[
 /// notifications are the toolkit's `kuma_notification_ids`, never a
 /// parameter. There is no parameter for a Kuma URL or account -- both are
 /// Tier 1.
+/// `grafana` executor (1.37.0): what each operation reads. A datasource is
+/// named by its UID (an enum the toolkit's `grafana_datasources` must
+/// cover); Grafana's URL and token are Tier 1, never parameters.
+pub const GRAFANA_OPERATION_PARAMS: &[(&str, OpParams)] = &[
+    ("promql_query", (&["datasource", "query"], &["mode", "minutes", "step_seconds"])),
+    ("loki_query", (&["datasource", "query"], &["minutes", "limit"])),
+    ("alert_rule_get", (&[], &["title_contains"])),
+];
+
 pub const KUMA_OPERATION_PARAMS: &[(&str, OpParams)] = &[
     ("monitor_list", (&[], &[])),
     (
@@ -386,6 +395,9 @@ pub struct ToolDef {
     /// instead of letting the caller send them (`interval`, `maxretries`,
     /// `retry_interval`). Never also a declared parameter.
     pub kuma_fixed: IndexMap<String, i64>,
+    /// The `grafana` executor's operation (`tier1::GRAFANA_OPERATIONS`,
+    /// 1.37.0), fixed per tool.
+    pub grafana_operation: Option<String>,
     /// The `git` executor's operation (`tier1::GIT_OPERATIONS`), fixed per
     /// tool like `agent_operation`.
     pub git_operation: Option<String>,
@@ -1088,6 +1100,28 @@ pub fn validate_against_tier1(tool: &ToolDef, toolkit: &Toolkit) -> ConfigResult
                 )));
             }
         }
+        "grafana" => {
+            if !toolkit.allows_grafana_operation(tool.grafana_operation.as_deref().unwrap_or("")) {
+                return Err(ConfigError::tier1(format!(
+                    "{where_}: grafana operation {} is not in the allowlist {} of toolkit {tk_name}",
+                    repr_opt(&tool.grafana_operation),
+                    repr_list(&toolkit.allowed_grafana_operations)
+                )));
+            }
+            if let Some(ds) = tool.parameters.get("datasource") {
+                let mut unknown: Vec<String> =
+                    ds.values.iter().filter(|v| !toolkit.allows_grafana_datasource(v)).cloned().collect();
+                unknown.sort();
+                if ds.ptype != "enum" || !unknown.is_empty() {
+                    return Err(ConfigError::tier1(format!(
+                        "{where_}: parameter 'datasource' must be an enum of the grafana_datasources {} \
+                         of toolkit {tk_name} (not listed: {})",
+                        repr_list(&toolkit.grafana_datasources),
+                        repr_list(&unknown)
+                    )));
+                }
+            }
+        }
         "kuma" => {
             if !toolkit.allows_kuma_operation(tool.kuma_operation.as_deref().unwrap_or("")) {
                 return Err(ConfigError::tier1(format!(
@@ -1733,6 +1767,7 @@ fn executor_tool_fields(executor: &str) -> &'static [&'static str] {
         "agent" => &["agent_operation", "operation"],
         "artifact" => &["artifact_operation", "operation"],
         "kuma" => &["fixed", "kuma_operation", "operation"],
+        "grafana" => &["grafana_operation", "operation"],
         "git" => &["git_operation", "operation"],
         _ => &[],
     }
@@ -1934,6 +1969,7 @@ fn parse_tool(spec: &Value, tier1: &Tier1) -> ConfigResult<ToolDef> {
         artifact_operation: None,
         kuma_operation: None,
         kuma_fixed: IndexMap::new(),
+        grafana_operation: None,
         git_operation: None,
         run_as: None,
         destination: None,
@@ -2279,6 +2315,27 @@ fn parse_tool(spec: &Value, tier1: &Tier1) -> ConfigResult<ToolDef> {
             }
             validate_op_params("artifact", ARTIFACT_OPERATION_PARAMS, &op, &parameters, where_)?;
             tool.artifact_operation = Some(op);
+        }
+        "grafana" => {
+            let Some(op) = nonempty_str(either("grafana_operation", "operation")) else {
+                return Err(ConfigError::new(format!("{where_}: field 'grafana_operation' is missing")));
+            };
+            if op_params(GRAFANA_OPERATION_PARAMS, &op).is_none() {
+                return Err(ConfigError::new(format!(
+                    "{where_}: grafana_operation {} is unknown (known: {})",
+                    repr_str(&op),
+                    repr_list(&sorted_ops(GRAFANA_OPERATION_PARAMS))
+                )));
+            }
+            validate_op_params("grafana", GRAFANA_OPERATION_PARAMS, &op, &parameters, where_)?;
+            if tool.category != "read" {
+                return Err(ConfigError::new(format!(
+                    "{where_}: grafana operation {} only reads -- its category must be 'read', not {}",
+                    repr_str(&op),
+                    repr_str(&tool.category)
+                )));
+            }
+            tool.grafana_operation = Some(op);
         }
         "kuma" => {
             let Some(op) = nonempty_str(either("kuma_operation", "operation")) else {

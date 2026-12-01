@@ -40,8 +40,8 @@ use crate::runas::parse_run_as;
 
 /// Executor types implemented (sorted, as `sorted(KNOWN_EXECUTORS)` prints).
 pub const KNOWN_EXECUTORS: &[&str] = &[
-    "agent", "artifact", "docker", "file", "git", "google", "http", "kuma", "local", "microsoft",
-    "opencode", "ssh", "truenas",
+    "agent", "artifact", "docker", "file", "git", "google", "grafana", "http", "kuma", "local",
+    "microsoft", "opencode", "ssh", "truenas",
 ];
 
 /// FR-8.6: methods an `http` toolkit may allow at all. A toolkit may
@@ -87,6 +87,10 @@ pub const KUMA_OPERATIONS: &[&str] = &[
     "monitor_pause",
     "monitor_resume",
 ];
+
+/// `grafana` executor (1.37.0): the read-only operations it has code for
+/// (sorted). There is no write operation -- not denied, absent.
+pub const GRAFANA_OPERATIONS: &[&str] = &["alert_rule_get", "loki_query", "promql_query"];
 
 /// Bounds of `monitor_add_http`'s `interval`, in seconds. Kuma itself
 /// accepts 20 s to 24 days; this is the narrower range a gatekeeper-made
@@ -376,6 +380,13 @@ pub struct Toolkit {
     /// (an IPv4 target must lie in one) and exact hostnames (a hostname
     /// target must be one of them, compared lowercase, never resolved).
     pub allowed_monitor_targets: Vec<String>,
+    // -- `grafana` executor only (1.37.0) --
+    /// Subset of [`GRAFANA_OPERATIONS`]. Grafana is `base_url`, reached
+    /// under `allowed_hosts`/`allowed_cidrs`; its token is `credential`.
+    pub allowed_grafana_operations: Vec<String>,
+    /// The datasource UIDs a query may name -- exact UIDs, never a URL. The
+    /// datasource's type is re-read from Grafana before every query.
+    pub grafana_datasources: Vec<String>,
     // -- `git` executor only --
     /// Subset of [`GIT_OPERATIONS`], the git binary, and the repositories a
     /// push may come from -- each a local path paired with the one remote
@@ -439,6 +450,8 @@ impl Default for Toolkit {
             allowed_kuma_operations: Vec::new(),
             kuma_notification_ids: Vec::new(),
             allowed_monitor_targets: Vec::new(),
+            allowed_grafana_operations: Vec::new(),
+            grafana_datasources: Vec::new(),
             allowed_git_operations: Vec::new(),
             git_binary: None,
             git_repos: Vec::new(),
@@ -571,6 +584,16 @@ impl Toolkit {
     /// read monitors -- same reasoning as `allows_opencode_operation`.
     pub fn allows_kuma_operation(&self, operation: &str) -> bool {
         self.allowed_kuma_operations.iter().any(|o| o == operation)
+    }
+
+    /// The whitelist acts on `grafana` operation names (1.37.0).
+    pub fn allows_grafana_operation(&self, operation: &str) -> bool {
+        self.allowed_grafana_operations.iter().any(|o| o == operation)
+    }
+
+    /// A datasource UID a `grafana` query may name.
+    pub fn allows_grafana_datasource(&self, uid: &str) -> bool {
+        self.grafana_datasources.iter().any(|d| d == uid)
     }
 
     // -- `git` executor --
@@ -1038,6 +1061,9 @@ fn toolkit_destinations(
             "ssh" => Some(
                 "'ssh' toolkits cannot declare destinations yet -- one toolkit, one host (use a separate toolkit per host)",
             ),
+            "grafana" => Some(
+                "'grafana' toolkits cannot declare destinations -- one toolkit, one Grafana (use a separate toolkit per instance)",
+            ),
             "kuma" => Some(
                 "'kuma' toolkits cannot declare destinations -- one toolkit, one Uptime Kuma (use a separate toolkit per instance)",
             ),
@@ -1083,7 +1109,7 @@ fn check_cidrs(cidrs: &[String], where_: &str) -> ConfigResult<()> {
 // -- Network targets by hostname (1.10.0) ---------------------------------------
 
 /// The executors that connect to a URL and so know what a host is.
-pub const NETWORK_EXECUTORS: &[&str] = &["http", "kuma", "opencode"];
+pub const NETWORK_EXECUTORS: &[&str] = &["grafana", "http", "kuma", "opencode"];
 
 /// Lower-case, without a trailing root dot -- the one spelling both the
 /// allowlist and the URL's hostname are compared in.
@@ -1459,6 +1485,12 @@ fn parse_network_targets(
     Ok(())
 }
 
+/// A Grafana datasource UID: 1 to 40 of `A-Za-z0-9_-` (Grafana's own
+/// rule), so it is safe in a URL path segment as it stands.
+pub fn is_grafana_uid(uid: &str) -> bool {
+    (1..=40).contains(&uid.len()) && uid.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
 fn has_dotdot(path: &str) -> bool {
     pure_posix_parts(path).iter().any(|p| p == "..")
 }
@@ -1755,7 +1787,7 @@ fn parse_toolkit(
     // above rather than silently ignored.
     if spec.get("allowed_hosts").is_some_and(|v| !v.is_null()) && !contains(NETWORK_EXECUTORS, executor) {
         return Err(ConfigError::new(format!(
-            "{where_}: 'allowed_hosts' is only supported on an 'http', 'opencode' or 'kuma' toolkit, not on {}",
+            "{where_}: 'allowed_hosts' is only supported on an 'http', 'opencode', 'kuma' or 'grafana' toolkit, not on {}",
             repr_str(executor)
         )));
     }
@@ -1944,6 +1976,59 @@ fn parse_toolkit(
                     "{where_}: allowed_opencode_operations {} are not opencode operations (known: {})",
                     repr_list(&unknown),
                     repr_list(OPENCODE_OPERATIONS)
+                )));
+            }
+        }
+        "grafana" => {
+            // One Grafana: `base_url` is the only place it is named
+            // (FR-8.5), re-checked against `allowed_cidrs`/`allowed_hosts`
+            // before every request (FR-8.9). Read-only by construction.
+            let base_url = validate_http_base_url(&req_str("base_url")?, where_, "base_url")?;
+            let parsed = urlsplit(&base_url);
+            if base_url.contains("{credential}")
+                || parsed.netloc.contains('@')
+                || !parsed.query.is_empty()
+                || !parsed.fragment.is_empty()
+            {
+                return Err(ConfigError::new(format!(
+                    "{where_}: base_url must be Grafana's plain root URL -- no user, password, query, fragment \
+                     or '{{credential}}' placeholder (the token is sent as a header), e.g. 'http://grafana:3000'"
+                )));
+            }
+            parse_network_targets(&mut tk, spec, where_, &base_url, destinations)?;
+            tk.base_url = Some(base_url);
+            if tk.credential.as_deref().unwrap_or("").is_empty() {
+                return Err(ConfigError::new(format!(
+                    "{where_}: a grafana toolkit needs 'credential' -- the name of a 'bearer' \
+                     credential holding a Grafana service-account token (Viewer is enough)"
+                )));
+            }
+            tk.allowed_grafana_operations = req_list("allowed_grafana_operations")?;
+            let unknown = sorted_difference(&tk.allowed_grafana_operations, GRAFANA_OPERATIONS);
+            if tk.allowed_grafana_operations.is_empty() || !unknown.is_empty() {
+                let tail = if unknown.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (unknown: {})", repr_list(&unknown))
+                };
+                return Err(ConfigError::new(format!(
+                    "{where_}: allowed_grafana_operations must be a non-empty subset of {}{tail}",
+                    repr_list(GRAFANA_OPERATIONS)
+                )));
+            }
+            tk.grafana_datasources = str_tuple(spec.get("grafana_datasources"), where_)?;
+            if let Some(bad) = tk.grafana_datasources.iter().find(|d| !is_grafana_uid(d)) {
+                return Err(ConfigError::new(format!(
+                    "{where_}: grafana_datasources entry {} is not a datasource UID \
+                     (letters, digits, '_', '-', 1 to 40 characters)",
+                    repr_str(bad)
+                )));
+            }
+            let queries = tk.allows_grafana_operation("promql_query") || tk.allows_grafana_operation("loki_query");
+            if queries && tk.grafana_datasources.is_empty() {
+                return Err(ConfigError::new(format!(
+                    "{where_}: promql_query and loki_query need 'grafana_datasources' -- \
+                     the datasource UIDs a query may name"
                 )));
             }
         }

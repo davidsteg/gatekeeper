@@ -243,6 +243,26 @@ pub const REFERENCES: &[ToolkitReference] = &[
     max_output_bytes: 65536
 "#,
     },
+    ToolkitReference {
+        key: "grafana",
+        display_name: "Grafana queries and alert rules (grafana)",
+        notes: "Read-only: PromQL and LogQL queries against the datasources listed in grafana_datasources (by UID) and the alert-rule list of all folders. Create a credential named grafana (kind bearer) holding a Grafana service-account token with the Viewer role.",
+        toolkit_yaml: r#"  grafana:
+    executor: grafana
+    base_url: "http://CHANGEME:3000"
+    allowed_cidrs:
+      - "203.0.113.1/32"  # CHANGEME -- e.g. 192.168.1.42/32, this one host
+    allowed_grafana_operations:
+      - promql_query
+      - loki_query
+      - alert_rule_get
+    grafana_datasources:
+      - CHANGEME          # datasource UIDs, from /api/datasources
+    credential: grafana
+    max_timeout_seconds: 30
+    max_output_bytes: 16384
+"#,
+    },
 ];
 
 /// `REFERENCES[key]`.
@@ -294,7 +314,7 @@ mod tests {
         keys.sort();
         let mut want = vec![
             "local", "docker", "http", "ssh", "truenas", "file", "google", "microsoft", "opencode", "kuma", "git",
-            "agent",
+            "agent", "grafana",
         ];
         want.sort();
         assert_eq!(keys, want);
@@ -304,7 +324,7 @@ mod tests {
 
     #[test]
     fn unedited_cidr_is_the_documentation_range() {
-        for key in ["http", "opencode", "kuma"] {
+        for key in ["http", "opencode", "kuma", "grafana"] {
             let parsed = crate::yaml::load(get(key).unwrap().toolkit_yaml).unwrap();
             let body = parsed.as_object().unwrap().values().next().unwrap().clone();
             assert_eq!(body["allowed_cidrs"], serde_json::json!(["203.0.113.1/32"]));

@@ -18,6 +18,7 @@ pub mod file;
 pub mod git;
 pub mod git_object;
 pub mod google;
+pub mod grafana;
 pub mod http;
 pub mod kuma;
 pub mod local;
