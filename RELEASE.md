@@ -12,6 +12,10 @@ New read-only `gkread` executor with four operations -- `card_show`, `card_list`
 - All values are re-checked in `validate::build_gkread_call` (audited denial) and again in the executor, whatever the tool schema says. Every result is JSON, secret-masked (`secretmask` + credential redactor), at most 16 KB (oldest comments / trailing rows dropped first, `omitted` counted), `external_untrusted`. Every call is one audit record, like any tool. The catalog refuses a gkread tool whose category is not `read`; `admin.tool_create` may therefore apply one without review.
 - Example definitions `config/examples/gkread-tools.yaml` (`gk.card_show`, `gk.card_list`, `gk.pending_list`, `gk.audit_query`, all disabled).
 
+### Fixed
+
+- **CI `npm audit` gate.** `frontend/package-lock.json` pins `react-router` 7.18.7 (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj, high) and the dev-only `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m, critical). Lockfile only, `package.json` ranges unchanged.
+
 ## 1.33.0
 
 New bounded `kuma` operation `monitor_delete`; `monitor_pause`/`monitor_resume` now work on any existing monitor, hand-made ones included.
