@@ -132,6 +132,7 @@ Every toolkit picks exactly one executor; a tool never chooses its own
 | `opencode` | A headless opencode coding-agent server | HTTP; one operation = one fixed multi-request workflow, whitelisted by operation name |
 | `kuma` | Uptime Kuma monitors | Socket.IO over WebSocket (Kuma has no REST API for monitors); four fixed operations, whitelisted by operation name |
 | `git` | Pushing a `feat/*` branch of a listed repository to its remote | local `git` subprocess in a throwaway bare repository; token as an env-config header; one operation, `push` |
+| `gkread` | Read-only coordination state (1.35.0): a Hermes Kanban card / card list, the pending-approval queue, the audit log | `docker exec <kanban_container> <hermes_binary> kanban --board <kanban_board> show\|list --json` as an argv (all four Tier 1), `pending.yaml` and `audit.jsonl` read in-process; four operations, all category `read`, output JSON ≤ 16 KB, masked, `external_untrusted`; no payloads, parameters or bodies |
 | `agent` | Other gatekeeper identities | in-process mailbox (`messages.yaml`); no shell, no credential. Network only if the operator sets `GATEKEEPER_NOTIFY_URL` (best-effort delivery webhook, never agent-controllable) |
 
 `http` toolkit boundaries (`tier1.rs`'s `Toolkit`): `base_url`,

@@ -40,8 +40,8 @@ use crate::runas::parse_run_as;
 
 /// Executor types implemented (sorted, as `sorted(KNOWN_EXECUTORS)` prints).
 pub const KNOWN_EXECUTORS: &[&str] = &[
-    "agent", "artifact", "docker", "file", "git", "google", "http", "kuma", "local", "microsoft",
-    "opencode", "ssh", "truenas",
+    "agent", "artifact", "docker", "file", "git", "gkread", "google", "http", "kuma", "local",
+    "microsoft", "opencode", "ssh", "truenas",
 ];
 
 /// FR-8.6: methods an `http` toolkit may allow at all. A toolkit may
@@ -64,6 +64,11 @@ pub const MICROSOFT_FALLBACK_SCRIPT: &str = "/opt/gatekeeper/microsoft/microsoft
 /// The complete vocabulary of the `agent` executor (the mailbox behind
 /// `messages`). `mailbox_status` is the read-only poll of that mailbox.
 pub const AGENT_OPERATIONS: &[&str] = &["mailbox_status", "read_messages", "send_message"];
+
+/// The `gkread` executor's vocabulary (1.35.0, `execute::gkread`): four
+/// reads of the coordination state -- a Kanban card, the card list, the
+/// pending-approval queue, the audit log. There is no write operation.
+pub const GKREAD_OPERATIONS: &[&str] = &["audit_query", "card_list", "card_show", "pending_list"];
 
 /// The `artifact` executor's vocabulary. `transfer` is the only one that
 /// writes, and only into the toolkit's `handover_dir`.
@@ -384,6 +389,18 @@ pub struct Toolkit {
     pub allowed_git_operations: Vec<String>,
     pub git_binary: Option<String>,
     pub git_repos: Vec<GitRepo>,
+    // -- `gkread` executor only (1.35.0) --
+    /// Subset of [`GKREAD_OPERATIONS`].
+    pub allowed_gkread_operations: Vec<String>,
+    /// The docker CLI, the container the Hermes Kanban board lives in, the
+    /// hermes binary inside it and the board name. All four Tier 1: a call
+    /// never names a container or a board.
+    pub docker_binary: Option<String>,
+    pub kanban_container: Option<String>,
+    pub hermes_binary: Option<String>,
+    pub kanban_board: Option<String>,
+    /// gatekeeper's own `pending.yaml`, read by `pending_list` only.
+    pub pending_path: Option<String>,
     /// Ceiling on one message's subject + body, in bytes.
     pub max_message_bytes: i64,
     /// Ceiling on how many messages one recipient's mailbox holds.
@@ -442,6 +459,12 @@ impl Default for Toolkit {
             allowed_git_operations: Vec::new(),
             git_binary: None,
             git_repos: Vec::new(),
+            allowed_gkread_operations: Vec::new(),
+            docker_binary: None,
+            kanban_container: None,
+            hermes_binary: None,
+            kanban_board: None,
+            pending_path: None,
             max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             max_mailbox_messages: DEFAULT_MAILBOX_LIMIT,
         }
@@ -571,6 +594,11 @@ impl Toolkit {
     /// read monitors -- same reasoning as `allows_opencode_operation`.
     pub fn allows_kuma_operation(&self, operation: &str) -> bool {
         self.allowed_kuma_operations.iter().any(|o| o == operation)
+    }
+
+    /// The whitelist acts on gkread operation names (1.35.0).
+    pub fn allows_gkread_operation(&self, operation: &str) -> bool {
+        self.allowed_gkread_operations.iter().any(|o| o == operation)
     }
 
     // -- `git` executor --
@@ -1047,6 +1075,9 @@ fn toolkit_destinations(
             "artifact" => Some(
                 "'artifact' toolkits cannot declare destinations -- artifacts come from this image, not from a target to connect to",
             ),
+            "gkread" => Some(
+                "'gkread' toolkits cannot declare destinations -- the board container and pending.yaml are fixed toolkit fields",
+            ),
             "agent" => Some(
                 "'agent' toolkits cannot declare destinations -- the mailbox is a local file (mailbox_path), not a target to connect to",
             ),
@@ -1457,6 +1488,14 @@ fn parse_network_targets(
     tk.allowed_cidrs = allowed_cidrs;
     tk.allowed_hosts = allowed_hosts;
     Ok(())
+}
+
+/// A container or board name: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+fn is_plain_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 fn has_dotdot(path: &str) -> bool {
@@ -2053,6 +2092,66 @@ fn parse_toolkit(
             tk.max_mailbox_messages = int_or(spec, "max_mailbox_messages", DEFAULT_MAILBOX_LIMIT)?;
             if tk.max_message_bytes <= 0 || tk.max_mailbox_messages <= 0 {
                 return Err(ConfigError::new(format!("{where_}: mailbox ceilings must be positive")));
+            }
+        }
+        "gkread" => {
+            tk.allowed_gkread_operations = req_list("allowed_gkread_operations")?;
+            let unknown = sorted_difference(&tk.allowed_gkread_operations, GKREAD_OPERATIONS);
+            if tk.allowed_gkread_operations.is_empty() || !unknown.is_empty() {
+                let tail = if unknown.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (unknown: {})", repr_list(&unknown))
+                };
+                return Err(ConfigError::new(format!(
+                    "{where_}: allowed_gkread_operations must be a non-empty subset of {}{tail}",
+                    repr_list(GKREAD_OPERATIONS)
+                )));
+            }
+            let board = tk.allows_gkread_operation("card_show") || tk.allows_gkread_operation("card_list");
+            if board {
+                for key in ["docker_binary", "hermes_binary"] {
+                    let value = req_str(key)?;
+                    if !is_absolute(&value) || has_dotdot(&value) {
+                        return Err(ConfigError::new(format!(
+                            "{where_}: {} must be an absolute path without '..' -- \
+                             otherwise PATH decides what gets executed",
+                            repr_str(key)
+                        )));
+                    }
+                    if key == "docker_binary" {
+                        tk.docker_binary = Some(value);
+                    } else {
+                        tk.hermes_binary = Some(value);
+                    }
+                }
+                for key in ["kanban_container", "kanban_board"] {
+                    let value = req_str(key)?;
+                    if !is_plain_name(&value) {
+                        return Err(ConfigError::new(format!(
+                            "{where_}: {} {} must be letters, digits, '.', '_' and '-', at most 64 characters",
+                            repr_str(key),
+                            repr_str(&value)
+                        )));
+                    }
+                    if key == "kanban_container" {
+                        tk.kanban_container = Some(value);
+                    } else {
+                        tk.kanban_board = Some(value);
+                    }
+                }
+                if let Some(raw_host) = spec.get("docker_host").filter(|v| !v.is_null()) {
+                    tk.docker_host = Some(validate_docker_host(&py_str(raw_host), where_)?);
+                }
+            }
+            if tk.allows_gkread_operation("pending_list") {
+                let path = req_str("pending_path")?;
+                if !is_absolute(&path) || has_dotdot(&path) {
+                    return Err(ConfigError::new(format!(
+                        "{where_}: 'pending_path' must be an absolute path without '..'"
+                    )));
+                }
+                tk.pending_path = Some(path);
             }
         }
         "artifact" => {

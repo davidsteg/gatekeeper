@@ -1,0 +1,143 @@
+# gk.* tool definitions -- read-only views of the coordination state
+# (1.35.0): a Hermes Kanban card, the card list, the pending-approval queue
+# and the audit log. They replace the gk-status / gk-show / gk-read shell
+# scripts agents ran through `docker exec`. Documentation and a test
+# fixture (rust/src/execute/gkread_tests.rs) -- NOT loaded by default.
+#
+# They expect a gkread toolkit named `gk` in toolkits.yaml:
+#
+#   gk:
+#     executor: gkread
+#     allowed_gkread_operations: [card_show, card_list, pending_list, audit_query]
+#     # card_show / card_list: `docker exec <kanban_container> <hermes_binary>
+#     # kanban --board <kanban_board> show|list --json`, as an argv. All four
+#     # are Tier 1 -- a call never names a container, a board or a path.
+#     docker_binary: /usr/bin/docker
+#     kanban_container: hermes-gatekeeper
+#     hermes_binary: /opt/hermes/hermes
+#     kanban_board: default
+#     # docker_host: "unix:///var/run/docker.sock"   # optional, else the service's
+#     # pending_list: gatekeeper's own pending.yaml, read only.
+#     pending_path: /etc/gatekeeper/pending.yaml
+#     max_timeout_seconds: 20
+#     max_output_bytes: 16384
+#
+# Every operation only reads: the catalog refuses any category but `read`,
+# so `admin.tool_create` may apply these without a human (like kuma and
+# artifact reads). Results are JSON, secret-masked, at most 16 KB, and
+# marked external_untrusted (agents wrote the cards). audit_query returns
+# timestamp/tool/status/duration only -- never parameters or bodies.
+# Each call is one audit record, like every other tool.
+
+tools:
+  - id: gk.card_show
+    enabled: false
+    toolkit: gk
+    category: read
+    idempotent: true
+    gkread_operation: card_show
+    title: "Show one Kanban card"
+    description: >-
+      One card of the gatekeeper Kanban board: title, status, assignee,
+      created (UTC) and age, the latest run summary and the comments (each
+      cut to 800 characters; the oldest are dropped first when the answer
+      would exceed 16 KB). Read-only.
+    parameters:
+      id:
+        type: string
+        required: true
+        pattern: "^t_[0-9a-f]{8}$"
+        description: "Card id, e.g. t_0123abcd"
+    required_scopes: []
+    timeout_seconds: 20
+    max_output_bytes: 16384
+
+  - id: gk.card_list
+    enabled: false
+    toolkit: gk
+    category: read
+    idempotent: true
+    gkread_operation: card_list
+    title: "List Kanban cards"
+    description: >-
+      Cards of the gatekeeper Kanban board, newest first: id, title (80
+      characters), status and age. Optionally of one status. Read-only.
+    parameters:
+      status:
+        type: enum
+        values: [ready, running, blocked, done, todo]
+        description: "Only cards in this status"
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 50
+        description: "At most this many cards (default 20)"
+    required_scopes: []
+    timeout_seconds: 20
+    max_output_bytes: 16384
+
+  - id: gk.pending_list
+    enabled: false
+    toolkit: gk
+    category: read
+    idempotent: true
+    gkread_operation: pending_list
+    title: "List pending approvals"
+    description: >-
+      gatekeeper's pending-approval queue, newest first: id, type, target,
+      status, created_at, decided_at, decided_by. Never a payload. Filter by
+      status and by a substring of the target (e.g. freecad, kicad, onyx).
+      Read-only -- approving stays with a human at /app/requests.
+    parameters:
+      status:
+        type: enum
+        values: [pending, approved, rejected, stale]
+        description: "Only actions in this status"
+      target:
+        type: string
+        pattern: "^[a-z0-9][a-z0-9._-]{0,39}$"
+        description: "Substring of the target, e.g. freecad"
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 50
+        description: "At most this many actions (default 20)"
+    required_scopes: []
+    timeout_seconds: 10
+    max_output_bytes: 16384
+
+  - id: gk.audit_query
+    enabled: false
+    toolkit: gk
+    category: read
+    idempotent: true
+    gkread_operation: audit_query
+    title: "Query recent tool calls"
+    description: >-
+      Recent tool calls from gatekeeper's audit log, newest first:
+      timestamp, tool, status (ok/failed/denied) and duration in ms. Never
+      parameters, commands or bodies. Window at most 1440 minutes.
+    parameters:
+      tool:
+        type: enum
+        # The tools.yaml ids this deployment wants to be queryable; edit to
+        # match the live catalog.
+        values: [gk.card_show, gk.card_list, gk.pending_list, gk.audit_query]
+        description: "Only calls of this tool"
+      status:
+        type: enum
+        values: [ok, failed, denied]
+        description: "Only calls with this outcome"
+      since_minutes:
+        type: integer
+        minimum: 1
+        maximum: 1440
+        description: "Look back this many minutes (default 60)"
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 50
+        description: "At most this many calls (default 20)"
+    required_scopes: []
+    timeout_seconds: 10
+    max_output_bytes: 16384

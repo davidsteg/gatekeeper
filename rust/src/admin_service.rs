@@ -192,6 +192,9 @@ pub fn applies_unreviewed(tool: &ToolDef, tier1: &Tier1) -> bool {
                 && matches!(tool.http_method.as_deref().map(str::to_ascii_uppercase).as_deref(), Some("GET" | "HEAD"))
         }
         "kuma" => true,
+        // Every gkread operation only reads (1.35.0); the catalog refuses
+        // any other category for one.
+        "gkread" => tool.gkread_operation.is_some(),
         "artifact" => matches!(tool.artifact_operation.as_deref(), Some("info" | "list" | "read")),
         _ => false,
     }
