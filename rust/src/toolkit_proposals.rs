@@ -80,7 +80,7 @@ pub const BIND_FIELD: &str = "credential";
 /// `output_tail_lines`, which is exactly the output `redact_secrets`
 /// exists to mask). Both go through the same human-approved card as every
 /// other field here -- never applied on their own.
-pub const UPDATE_WRITABLE_FIELDS: [&str; 13] = [
+pub const UPDATE_WRITABLE_FIELDS: [&str; 14] = [
     "executor",
     "binaries",
     "denied_args",
@@ -94,6 +94,7 @@ pub const UPDATE_WRITABLE_FIELDS: [&str; 13] = [
     "path_roots",
     "redact_secrets",
     "redirect_allowed_hosts",
+    "accept",
 ];
 
 /// Executors whose `path_roots` are not paths in this container, so an
@@ -110,7 +111,8 @@ pub const NETWORK_FIELDS: [&str; 2] = ["allowed_cidrs", "allowed_hosts"];
 /// field outside its executors would be silently ignored by `load_tier1`
 /// (it parses only what an executor uses), so `deploy()` refuses it rather
 /// than writing a restriction that does not exist.
-pub const FIELD_EXECUTORS: [(&str, &[&str]); 5] = [
+pub const FIELD_EXECUTORS: [(&str, &[&str]); 6] = [
+    ("accept", &["http"]),
     ("allowed_cidrs", NETWORK_EXECUTORS),
     ("allowed_hosts", NETWORK_EXECUTORS),
     ("allowed_methods", &["http"]),

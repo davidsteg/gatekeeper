@@ -308,6 +308,10 @@ pub struct Toolkit {
     /// follow one redirect to (`follow_redirect`). Tier 1, so the
     /// console can only pick from it. Empty: no tool may follow.
     pub redirect_allowed_hosts: Vec<String>,
+    /// `http` only (1.39.0): the `Accept` request header, replacing the
+    /// default `*/*`. An MCP streamable-http wrapper (kicad, freecad)
+    /// answers 406 unless it sees `application/json, text/event-stream`.
+    pub accept: Option<String>,
 
     // -- `truenas` executor only (FR-8.3a-f) --
     /// JSON-RPC 2.0 endpoint, e.g. `wss://truenas.lan/api/current`.
@@ -412,6 +416,7 @@ impl Default for Toolkit {
             allowed_cidrs: Vec::new(),
             allowed_hosts: Vec::new(),
             redirect_allowed_hosts: Vec::new(),
+            accept: None,
             ws_url: None,
             tls_pin_sha256: Vec::new(),
             allowed_rpc_methods: Vec::new(),
@@ -1845,6 +1850,21 @@ fn parse_toolkit(
                     "{where_}: 'follow_redirects' must be false -- gatekeeper \
                      never follows redirects on an http toolkit (FR-8.8)"
                 )));
+            }
+            if let Some(v) = spec.get("accept").filter(|v| !v.is_null()) {
+                let ok = v.as_str().filter(|a| {
+                    !a.trim().is_empty()
+                        && a.len() <= 200
+                        && a.chars().all(|c| c.is_ascii() && !c.is_ascii_control())
+                });
+                match ok {
+                    Some(a) => tk.accept = Some(a.trim().to_string()),
+                    None => {
+                        return Err(ConfigError::new(format!(
+                            "{where_}: 'accept' must be a non-empty printable ASCII string (max 200 characters)"
+                        )))
+                    }
+                }
             }
             // The ceiling for tools' `follow_redirect` (1.30.0): exact
             // names, same rule as `allowed_hosts`.

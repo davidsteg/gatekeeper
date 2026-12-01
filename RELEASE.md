@@ -1,3 +1,9 @@
+## 1.39.0
+
+Optional per-toolkit `accept` header for `http` toolkits, so an MCP streamable-http wrapper (kicad, freecad) no longer answers 406.
+
+- New `http` toolkit field `accept` (Tier 1, also a `toolkit_update` proposal field, human-approved like the others). When set it replaces the default `Accept: */*`; unset keeps the old behaviour. For an MCP wrapper set `accept: "application/json, text/event-stream"`.
+
 ## 1.38.0
 
 Frontend dependency bump that clears the CI `npm audit` gate. No behavior change.
