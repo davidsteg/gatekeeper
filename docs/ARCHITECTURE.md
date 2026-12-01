@@ -131,6 +131,7 @@ Every toolkit picks exactly one executor; a tool never chooses its own
 | `microsoft` | Outlook mail via Microsoft Graph | local subprocess (`microsoft_api.py`), OAuth2 refresh token materialized to a per-call tempfile; whitelisted by action string |
 | `opencode` | A headless opencode coding-agent server | HTTP; one operation = one fixed multi-request workflow, whitelisted by operation name |
 | `kuma` | Uptime Kuma monitors | Socket.IO over WebSocket (Kuma has no REST API for monitors); four fixed operations, whitelisted by operation name |
+| `grafana` | Grafana queries and alert rules (1.37.0) | HTTP GET to fixed paths of one Grafana; `promql_query`/`loki_query` against allowlisted datasource UIDs (type re-read from Grafana before each query), `alert_rule_get` over ruler + provisioning API; read-only, bounded, 16 KB |
 | `git` | Pushing a `feat/*` branch of a listed repository to its remote | local `git` subprocess in a throwaway bare repository; token as an env-config header; one operation, `push` |
 | `agent` | Other gatekeeper identities | in-process mailbox (`messages.yaml`); no shell, no credential. Network only if the operator sets `GATEKEEPER_NOTIFY_URL` (best-effort delivery webhook, never agent-controllable) |
 

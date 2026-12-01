@@ -897,6 +897,22 @@ pub fn build_kuma_call(tool: &ToolDef, values: &Values, toolkit: &Toolkit) -> Re
     Ok(operation)
 }
 
+/// The `grafana` operation (1.37.0), re-checked against Tier 1, with the
+/// executor's own bounds (`execute::grafana::check_values`) applied here so
+/// an over-long query or window is an audited denial before Grafana is
+/// asked anything.
+pub fn build_grafana_call(tool: &ToolDef, values: &Values, toolkit: &Toolkit) -> Result<String, Denied> {
+    let operation = tool.grafana_operation.clone().unwrap_or_default();
+    if !toolkit.allows_grafana_operation(&operation) {
+        return Err(denied(
+            DenialReason::Tier1Violation,
+            format!("Grafana operation {} is not allowed for this toolkit.", repr_str(&operation)),
+        ));
+    }
+    crate::execute::grafana::check_values(&operation, values, toolkit)?;
+    Ok(operation)
+}
+
 /// The `git` operation, re-checked against Tier 1, with
 /// `execute::git::check_values` applied here so a `main` branch or an
 /// unknown repo is an audited denial before git ever runs.

@@ -70,5 +70,11 @@
   "Agent mailbox (agent)",
   "Messages between gatekeeper identities, delivered on the recipient's next read. mailbox_path must be on a writable, persistent volume. Stored in plaintext: coordination only, never secrets.",
   "  agent:\n    executor: agent\n    mailbox_path: \"/etc/gatekeeper/messages.yaml\"\n    allowed_agent_operations:\n      - send_message\n      - read_messages\n    max_message_bytes: 4096\n    max_mailbox_messages: 200\n    max_timeout_seconds: 10\n    max_output_bytes: 65536\n"
+ ],
+ [
+  "grafana",
+  "Grafana queries and alert rules (grafana)",
+  "Read-only: PromQL and LogQL queries against the datasources listed in grafana_datasources (by UID) and the alert-rule list of all folders. Create a credential named grafana (kind bearer) holding a Grafana service-account token with the Viewer role.",
+  "  grafana:\n    executor: grafana\n    base_url: \"http://CHANGEME:3000\"\n    allowed_cidrs:\n      - \"203.0.113.1/32\"  # CHANGEME -- e.g. 192.168.1.42/32, this one host\n    allowed_grafana_operations:\n      - promql_query\n      - loki_query\n      - alert_rule_get\n    grafana_datasources:\n      - CHANGEME          # datasource UIDs, from /api/datasources\n    credential: grafana\n    max_timeout_seconds: 30\n    max_output_bytes: 16384\n"
  ]
 ]

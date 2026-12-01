@@ -221,8 +221,8 @@ fn network_field_on_another_executor_says_it_does_not_connect() {
     let err = refused(e.store.deploy(&item.id, "root"), "does not connect to a URL");
     assert_eq!(
         err.message,
-        "Cannot change 'allowed_cidrs' on toolkit 'box': its executor 'local' does not use it. Only an http or \
-         kuma or opencode toolkit has allowed_cidrs. (It does not connect to a URL.)"
+        "Cannot change 'allowed_cidrs' on toolkit 'box': its executor 'local' does not use it. Only an grafana or \
+         http or kuma or opencode toolkit has allowed_cidrs. (It does not connect to a URL.)"
     );
 }
 

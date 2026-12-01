@@ -416,6 +416,34 @@ toolkits:
     max_timeout_seconds: 30
     max_output_bytes: 131072
 
+  # The `grafana` executor (1.37.0): read-only questions to one Grafana --
+  # promql_query and loki_query against the datasources listed here (by
+  # UID; each query re-reads the datasource's type from Grafana and refuses
+  # one of the wrong kind), and alert_rule_get, every alert rule of every
+  # folder (ruler + provisioning API, with provenance). There is no write
+  # operation. Same target fields as an `http` toolkit. Bounds are fixed in
+  # the executor: query <= 2000 chars, PromQL window <= 24 h with step
+  # >= 15 s, LogQL window <= 6 h and <= 200 lines, <= 200 series, answer
+  # <= 16 KB. Log lines are masked for secrets; IP addresses stay visible.
+  #
+  # The credential is required: kind `bearer`, a Grafana service-account
+  # token with the Viewer role.
+  grafana:
+    executor: grafana
+    base_url: "http://grafana.lan:3000"
+    allowed_cidrs:
+      - 10.10.200.90/32
+    allowed_grafana_operations:
+      - promql_query
+      - loki_query
+      - alert_rule_get
+    grafana_datasources:
+      - victoriametrics
+      - loki
+    credential: grafana
+    max_timeout_seconds: 30
+    max_output_bytes: 16384
+
   # The `git` executor: push one feat/* branch of an allowlisted repository
   # to that repository's remote. A call names a key under `repos` and a
   # branch, never a path, a URL or a flag. The target is always
