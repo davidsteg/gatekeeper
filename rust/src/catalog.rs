@@ -135,6 +135,16 @@ pub const KUMA_DESTRUCTIVE_OPERATIONS: &[&str] = &["monitor_delete"];
 /// `execute::git`.
 pub const GIT_OPERATION_PARAMS: &[(&str, OpParams)] = &[("push", (&["repo", "branch"], &[]))];
 
+/// The `gkread` executor's parameter contract (1.35.0). No row reads a
+/// container, a board, a path or a command -- those are Tier 1. Every
+/// value is re-checked by `execute::gkread::check_values`.
+pub const GKREAD_OPERATION_PARAMS: &[(&str, OpParams)] = &[
+    ("card_show", (&["id"], &[])),
+    ("card_list", (&[], &["status", "limit"])),
+    ("pending_list", (&[], &["status", "target", "limit"])),
+    ("audit_query", (&[], &["tool", "status", "since_minutes", "limit"])),
+];
+
 /// The `agent` executor's parameter contract. There is no `from` and no
 /// mailbox selector in any row, and that is the point.
 pub const AGENT_OPERATION_PARAMS: &[(&str, OpParams)] = &[
@@ -389,6 +399,9 @@ pub struct ToolDef {
     /// The `git` executor's operation (`tier1::GIT_OPERATIONS`), fixed per
     /// tool like `agent_operation`.
     pub git_operation: Option<String>,
+    /// The `gkread` executor's operation (`tier1::GKREAD_OPERATIONS`,
+    /// 1.35.0), fixed per tool like `agent_operation`.
+    pub gkread_operation: Option<String>,
 
     /// Per-tool override of the toolkit's `run_as` (file executor only).
     /// `None` inherits the toolkit's; `Some("")` explicitly clears it.
@@ -1118,6 +1131,15 @@ pub fn validate_against_tier1(tool: &ToolDef, toolkit: &Toolkit) -> ConfigResult
                 }
             }
         }
+        "gkread" => {
+            if !toolkit.allows_gkread_operation(tool.gkread_operation.as_deref().unwrap_or("")) {
+                return Err(ConfigError::tier1(format!(
+                    "{where_}: gkread operation {} is not in the allowlist {} of toolkit {tk_name}",
+                    repr_opt(&tool.gkread_operation),
+                    repr_list(&toolkit.allowed_gkread_operations)
+                )));
+            }
+        }
         "agent" => {
             if !toolkit.allows_agent_operation(tool.agent_operation.as_deref().unwrap_or("")) {
                 return Err(ConfigError::tier1(format!(
@@ -1734,6 +1756,7 @@ fn executor_tool_fields(executor: &str) -> &'static [&'static str] {
         "artifact" => &["artifact_operation", "operation"],
         "kuma" => &["fixed", "kuma_operation", "operation"],
         "git" => &["git_operation", "operation"],
+        "gkread" => &["gkread_operation", "operation"],
         _ => &[],
     }
 }
@@ -1935,6 +1958,7 @@ fn parse_tool(spec: &Value, tier1: &Tier1) -> ConfigResult<ToolDef> {
         kuma_operation: None,
         kuma_fixed: IndexMap::new(),
         git_operation: None,
+        gkread_operation: None,
         run_as: None,
         destination: None,
     };
@@ -2265,6 +2289,26 @@ fn parse_tool(spec: &Value, tier1: &Tier1) -> ConfigResult<ToolDef> {
             }
             validate_named_op_params("agent", AGENT_OPERATION_PARAMS, &op, &parameters, where_)?;
             tool.agent_operation = Some(op);
+        }
+        "gkread" => {
+            let Some(op) = nonempty_str(either("gkread_operation", "operation")) else {
+                return Err(ConfigError::new(format!("{where_}: field 'gkread_operation' is missing")));
+            };
+            if op_params(GKREAD_OPERATION_PARAMS, &op).is_none() {
+                return Err(ConfigError::new(format!(
+                    "{where_}: gkread_operation {} is unknown (known: {})",
+                    repr_str(&op),
+                    repr_list(&sorted_ops(GKREAD_OPERATION_PARAMS))
+                )));
+            }
+            validate_op_params("gkread", GKREAD_OPERATION_PARAMS, &op, &parameters, where_)?;
+            if tool.category != "read" {
+                return Err(ConfigError::new(format!(
+                    "{where_}: gkread operations only read -- the category must be 'read', not {}",
+                    repr_str(&tool.category)
+                )));
+            }
+            tool.gkread_operation = Some(op);
         }
         "artifact" => {
             let Some(op) = nonempty_str(either("artifact_operation", "operation")) else {

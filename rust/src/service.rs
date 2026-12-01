@@ -353,6 +353,20 @@ impl Service {
         Ok(Some(env))
     }
 
+    /// `DOCKER_HOST` for a `gkread` toolkit's `docker exec` (1.35.0): its
+    /// own `docker_host`, else the service's, else inherited (`None`).
+    fn gkread_environment(&self, toolkit: &Toolkit) -> Option<HashMap<String, String>> {
+        let host = toolkit
+            .docker_host
+            .as_deref()
+            .filter(|h| !h.is_empty())
+            .or(self.docker_host.as_deref().filter(|h| !h.is_empty()))?;
+        let mut env = HashMap::new();
+        env.insert("PATH".to_string(), std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()));
+        env.insert("DOCKER_HOST".to_string(), host.to_string());
+        Some(env)
+    }
+
     /// Wired to `CredentialStore.on_change` (FR-8.3g): a rotated
     /// docker_tls credential is re-materialized on next use. Removes the
     /// discarded directories from disk too.
@@ -576,6 +590,7 @@ impl Service {
                 "artifact" => Request::Artifact(validate::build_artifact_call(&t, &values, &toolkit)?),
                 "kuma" => Request::Kuma(validate::build_kuma_call(&t, &values, &toolkit)?),
                 "git" => Request::Git(validate::build_git_call(&t, &values, &toolkit)?),
+                "gkread" => Request::Gkread(validate::build_gkread_call(&t, &values, &toolkit)?),
                 "file" => Request::File,
                 _ => Request::Unknown,
             };
@@ -820,6 +835,19 @@ impl Service {
                     )
                     .await?
                 }
+                Request::Gkread(operation) => {
+                    // The board is read through the docker CLI, so the
+                    // service-wide DOCKER_HOST applies as for `docker`.
+                    let env = self.gkread_environment(&toolkit);
+                    let ctx = execute::gkread::Context {
+                        audit: &self.audit,
+                        env: env.as_ref(),
+                        timeout_seconds,
+                        max_output_bytes,
+                        redact: Some(&redact),
+                    };
+                    execute::gkread::run(&operation, &values, &toolkit, &ctx).await
+                }
                 Request::Git(operation) => {
                     execute::git::run(
                         &operation,
@@ -1019,6 +1047,7 @@ impl Service {
             "opencode" => execute::opencode::probe(toolkit).await,
             "kuma" => execute::kuma::probe(toolkit).await,
             "git" => execute::git::probe(toolkit).await,
+            "gkread" => execute::gkread::probe(toolkit).await,
             "agent" => execute::agent::probe(toolkit).await,
             "artifact" => {
                 let store = self.artifact_store();
@@ -1177,7 +1206,7 @@ fn describe_request(request: &Request, values: &validate::Values, secret_names: 
         Request::Google { action, args, .. } | Request::Microsoft { action, args, .. } => {
             [action.clone(), quoted(args)].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
         }
-        Request::Opencode(op) | Request::Agent(op) | Request::Artifact(op) | Request::Kuma(op) | Request::Git(op) => {
+        Request::Opencode(op) | Request::Agent(op) | Request::Artifact(op) | Request::Kuma(op) | Request::Git(op) | Request::Gkread(op) => {
             op.clone()
         }
         Request::File | Request::Unknown => return None,
@@ -1207,6 +1236,7 @@ enum Request {
     Artifact(String),
     Kuma(String),
     Git(String),
+    Gkread(String),
     File,
     Unknown,
 }

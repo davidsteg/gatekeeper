@@ -493,7 +493,7 @@
      "dir": "/tmp/x"
     }
    },
-   "error": "toolkit 'local': executor 'podman' is not enabled at this stage (available: ['agent', 'artifact', 'docker', 'file', 'git', 'google', 'http', 'kuma', 'local', 'microsoft', 'opencode', 'ssh', 'truenas'])"
+   "error": "toolkit 'local': executor 'podman' is not enabled at this stage (available: ['agent', 'artifact', 'docker', 'file', 'git', 'gkread', 'google', 'http', 'kuma', 'local', 'microsoft', 'opencode', 'ssh', 'truenas'])"
   },
   {
    "name": "bad_executor_int",
@@ -662,7 +662,7 @@
      "dir": "/tmp/x"
     }
    },
-   "error": "toolkit 'local': executor 5 is not enabled at this stage (available: ['agent', 'artifact', 'docker', 'file', 'git', 'google', 'http', 'kuma', 'local', 'microsoft', 'opencode', 'ssh', 'truenas'])"
+   "error": "toolkit 'local': executor 5 is not enabled at this stage (available: ['agent', 'artifact', 'docker', 'file', 'git', 'gkread', 'google', 'http', 'kuma', 'local', 'microsoft', 'opencode', 'ssh', 'truenas'])"
   },
   {
    "name": "zero_timeout",

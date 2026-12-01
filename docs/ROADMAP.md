@@ -78,6 +78,11 @@ item.
   operation, and no change to a notification or settings object, exists in
   the module. Login is a `basic`
   credential in the store; the target check is `execute/http.rs`'s.
+- `gkread` executor (1.35.0) — read-only `card_show`, `card_list`,
+  `pending_list`, `audit_query` (`execute/gkread.rs`), replacing the
+  gk-status/gk-show/gk-read scripts. Container, board, hermes binary and
+  `pending.yaml` are Tier 1; parameters are a card id, a status enum, a
+  limit ≤ 50, a window ≤ 1440 min. Output ≤ 16 KB, secret-masked.
 - `agent` executor — a mailbox between gatekeeper identities
   (`execute/agent.rs`, `messages.rs`). `agent.send_message` addresses
   another identity, `agent.read_messages` collects the caller's own and

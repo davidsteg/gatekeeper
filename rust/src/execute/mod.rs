@@ -17,6 +17,7 @@ pub mod bounded_delete;
 pub mod file;
 pub mod git;
 pub mod git_object;
+pub mod gkread;
 pub mod google;
 pub mod http;
 pub mod kuma;

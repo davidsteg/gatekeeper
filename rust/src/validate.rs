@@ -941,6 +941,21 @@ pub fn build_artifact_call(tool: &ToolDef, values: &Values, toolkit: &Toolkit) -
     Ok(operation)
 }
 
+/// The `gkread` operation (1.35.0), re-checked against Tier 1, with
+/// `execute::gkread::check_values` applied here so an out-of-range limit
+/// or a malformed card id is an audited denial before anything runs.
+pub fn build_gkread_call(tool: &ToolDef, values: &Values, toolkit: &Toolkit) -> Result<String, Denied> {
+    let operation = tool.gkread_operation.clone().unwrap_or_default();
+    if !toolkit.allows_gkread_operation(&operation) {
+        return Err(denied(
+            DenialReason::Tier1Violation,
+            format!("gkread operation {} is not allowed for this toolkit.", repr_str(&operation)),
+        ));
+    }
+    crate::execute::gkread::check_values(&operation, values)?;
+    Ok(operation)
+}
+
 /// Checks an `agent` (mailbox) call against Tier 1 and returns its
 /// operation. `known_recipients` is the live identity set; `None` degrades
 /// to the shape test.

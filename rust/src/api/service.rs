@@ -196,6 +196,11 @@ pub fn toolkit_summary(name: &str, tk: &Toolkit) -> Value {
         "run_as": tk.run_as,
         "mailbox_path": tk.mailbox_path,
         "allowed_agent_operations": tk.allowed_agent_operations,
+        // `gkread` only (1.35.0): what it reads, and from where.
+        "allowed_gkread_operations": tk.allowed_gkread_operations,
+        "kanban_container": tk.kanban_container,
+        "kanban_board": tk.kanban_board,
+        "pending_path": tk.pending_path,
         // `http`/`opencode` only: where this toolkit may connect. Reported
         // so a toolkit_update proposal changing them shows the values it
         // replaces next to the proposed ones.

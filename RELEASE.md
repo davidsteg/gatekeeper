@@ -1,3 +1,21 @@
+## 1.35.0
+
+New read-only `gkread` executor with four operations -- `card_show`, `card_list`, `pending_list`, `audit_query` -- replacing the gk-status/gk-show/gk-read shell scripts.
+
+### Added
+
+- **`gkread` executor (`execute/gkread.rs`).** Toolkit fields: `allowed_gkread_operations` (subset of `audit_query`, `card_list`, `card_show`, `pending_list`), and for the board operations `docker_binary`, `kanban_container`, `hermes_binary`, `kanban_board` (absolute paths / plain names, optional `docker_host`), for `pending_list` an absolute `pending_path`. No destinations, no credential. A call never names a container, board or path.
+- `card_show` (`id` must match `^t_[0-9a-f]{8}$`): title, status, assignee, created (UTC), age, last run, latest summary, comments each cut to 800 characters. Runs `docker exec <container> <hermes> kanban --board <board> show <id> --json` as an argv, no shell.
+- `card_list` (`status` in ready/running/blocked/done/todo, `limit` 1-50): id, title (80 chars), status, age; newest first.
+- `pending_list` (`status` in pending/approved/rejected/stale, `target` substring `^[a-z0-9][a-z0-9._-]{0,39}$`, `limit`): id/type/target/status/created_at/decided_at/decided_by -- never a payload. Read only.
+- `audit_query` (`tool`, `status` in ok/failed/denied, `since_minutes` 1-1440, `limit`): ts/tool/status/duration_ms of `kind: call` records from `audit.jsonl` (and `.1`), at most 8 MiB scanned -- never parameters, command or detail.
+- All values are re-checked in `validate::build_gkread_call` (audited denial) and again in the executor, whatever the tool schema says. Every result is JSON, secret-masked (`secretmask` + credential redactor), at most 16 KB (oldest comments / trailing rows dropped first, `omitted` counted), `external_untrusted`. Every call is one audit record, like any tool. The catalog refuses a gkread tool whose category is not `read`; `admin.tool_create` may therefore apply one without review.
+- Example definitions `config/examples/gkread-tools.yaml` (`gk.card_show`, `gk.card_list`, `gk.pending_list`, `gk.audit_query`, all disabled).
+
+### Fixed
+
+- **CI `npm audit` gate.** `frontend/package-lock.json` pins `react-router` 7.18.7 (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj, high) and the dev-only `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m, critical). Lockfile only, `package.json` ranges unchanged.
+
 ## 1.33.0
 
 New bounded `kuma` operation `monitor_delete`; `monitor_pause`/`monitor_resume` now work on any existing monitor, hand-made ones included.
